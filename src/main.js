@@ -387,6 +387,14 @@ function newId(prefix = 'id') {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function normalizeReferenceStyle(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function referenceStyleLabel(style) {
+  return style || '默认（留空）';
+}
+
 function normalizeReferenceCharacter(character = {}) {
   return {
     id: String(character.id || newId('character')),
@@ -396,6 +404,7 @@ function normalizeReferenceCharacter(character = {}) {
       : String(character.aliases || '').split(/[,，\n]/).map(item => item.trim()).filter(Boolean),
     notes: String(character.notes || ''),
     enabled: character.enabled !== false,
+    referenceStyle: typeof character.referenceStyle === 'string' ? normalizeReferenceStyle(character.referenceStyle) : null,
     createdAt: Number(character.createdAt) || Date.now(),
     updatedAt: Number(character.updatedAt) || Date.now(),
   };
@@ -589,7 +598,11 @@ function referenceImagesForCharacter(characterId) {
     .sort((a, b) => Number(a.createdAt) - Number(b.createdAt));
 }
 
-function matchReferenceCharacters(prompt) {
+function referenceCharacterLimit() {
+  return Math.max(1, Math.trunc(Number(state.settings.referenceMaxCharacters)) || 1);
+}
+
+function matchReferenceCharacters(prompt, limit = referenceCharacterLimit()) {
   if (!state.settings.referenceEnabled) return [];
   const caseSensitive = Boolean(state.settings.referenceCaseSensitive);
   const normalize = value => {
@@ -618,21 +631,29 @@ function matchReferenceCharacters(prompt) {
   }
   return matches
     .sort((a, b) => b.matchedTerm.length - a.matchedTerm.length || a.character.createdAt - b.character.createdAt)
-    .slice(0, Math.max(1, Number(state.settings.referenceMaxCharacters) || 1));
+    .slice(0, limit);
 }
 
 function resolveReferenceContext(prompt) {
-  const matches = matchReferenceCharacters(prompt);
+  const defaultStyle = normalizeReferenceStyle(state.settings.referenceDefaultStyle);
+  const characterLimit = referenceCharacterLimit();
   const imagesPerCharacter = Math.max(1, Number(state.settings.referenceImagesPerCharacter) || 1);
+  const matches = [];
   const characters = [];
   const images = [];
-  for (const match of matches) {
-    const selected = referenceImagesForCharacter(match.character.id).slice(0, imagesPerCharacter);
+  for (const { character, matchedTerm } of matchReferenceCharacters(prompt, Infinity)) {
+    if (characters.length >= characterLimit) break;
+    const style = character.referenceStyle ?? defaultStyle;
+    const selected = referenceImagesForCharacter(character.id)
+      .filter(image => normalizeReferenceStyle(image.style) === style)
+      .slice(0, imagesPerCharacter);
+    const match = { ...character, matchedTerm, style, imageCount: selected.length };
+    matches.push(match);
     if (!selected.length) continue;
-    characters.push({ ...match.character, matchedTerm: match.matchedTerm, imageCount: selected.length });
-    selected.forEach(image => images.push({ ...image, characterName: match.character.name }));
+    characters.push(match);
+    selected.forEach(image => images.push({ ...image, style, characterName: character.name }));
   }
-  return { characters, images };
+  return { matches, characters, images };
 }
 
 function fillPromptTemplate(template, prompt, referenceContext) {
@@ -1155,10 +1176,11 @@ async function processPromptToImage(prompt, options = {}) {
       enabled: state.settings.referenceEnabled,
       prompt,
       matchText: options.matchText || '',
-      characters: referenceContext.characters.map(item => ({
+      characters: referenceContext.matches.map(item => ({
         id: item.id,
         name: item.name,
         matchedTerm: item.matchedTerm,
+        style: item.style,
         imageCount: item.imageCount,
       })),
       images: referenceContext.images.map(item => ({
@@ -1192,7 +1214,7 @@ async function processPromptToImage(prompt, options = {}) {
         attempts: result.attempt, prompt, submittedPrompt,
         parameters: { model: result.request.body.model, size: result.request.body.size,
           n: result.request.body.n, mode: result.request.mode },
-        references: referenceContext.images.map(({ id, characterName, fileName }) => ({ id, characterName, fileName })),
+        references: referenceContext.images.map(({ id, characterName, fileName, style }) => ({ id, characterName, fileName, style })),
       });
       records.push(record);
       generatedGallery?.add(record);
@@ -1372,6 +1394,7 @@ function readPanelSettings() {
       next[key] = el.value;
     }
   });
+  next.referenceDefaultStyle = normalizeReferenceStyle(next.referenceDefaultStyle);
   next.headers = state.generationConfigControls.readHeaders();
   return next;
 }
@@ -1543,6 +1566,7 @@ function writeSettingsToUi() {
 
 function loadSettings() {
   state.settings = { ...defaultSettings, ...tavern.loadSettings() };
+  state.settings.referenceDefaultStyle = normalizeReferenceStyle(state.settings.referenceDefaultStyle);
   state.settings.referenceCharacters = normalizeReferenceCharacters(state.settings.referenceCharacters);
   state.settings.summaryProfiles = normalizePromptProfiles(state.settings.summaryProfiles);
   state.settings.summaryProfileId = getSummaryProfile().id;
@@ -1559,6 +1583,7 @@ function saveSettings(options = {}) {
   try {
     getSettingsFromUi();
     tavern.saveSettings(state.settings);
+    renderReferenceMatchPreview();
     if (!options.silent) {
       addLog('info', '设置已保存', { settings: state.settings });
       setStatus('设置已保存', 'ok');
@@ -1624,6 +1649,7 @@ async function runImageTest() {
       const extracted = readTestFloorPrompt();
       prompt = extracted.prompt;
       if (input) input.value = prompt;
+      renderReferenceMatchPreview();
       setStatus(`提示词为空，已从第 ${extracted.messageId} 楼提取`, 'ok');
     } catch (error) {
       logTestFailure(error);
@@ -1939,7 +1965,6 @@ function updateReferenceCharacter(characterId, patch) {
     updatedAt: Date.now(),
   });
   persistReferenceSettings();
-  renderReferenceMatchPreview();
 }
 
 function createReferenceCharacter() {
@@ -1971,11 +1996,12 @@ function createReferenceCharacter() {
   addLog('info', '已新建角色参考区', { character });
 }
 
-async function handleReferenceFiles(characterId, files) {
+async function handleReferenceFiles(characterId, files, styleText) {
   const character = getReferenceCharacters().find(item => item.id === characterId);
   if (!character) throw new Error('角色不存在');
   const selected = Array.from(files || []);
   if (!selected.length) return;
+  const style = normalizeReferenceStyle(styleText);
   setStatus(`正在导入 ${character.name} 的 ${selected.length} 张参考图...`, 'running');
   let imported = 0;
   for (const file of selected) {
@@ -1984,6 +2010,7 @@ async function handleReferenceFiles(characterId, files) {
       const record = {
         id: newId('image'),
         characterId,
+        style,
         fileName: referenceFileName(file.name, prepared.mimeType, `reference-${Date.now()}`),
         mimeType: prepared.mimeType,
         size: prepared.size,
@@ -2001,6 +2028,22 @@ async function handleReferenceFiles(characterId, files) {
   await refreshReferenceImages();
   setStatus(`已为 ${character.name} 导入 ${imported}/${selected.length} 张参考图`, imported ? 'ok' : 'error');
   addLog('info', '角色参考图导入完成', { character: character.name, imported, total: selected.length });
+}
+
+async function updateReferenceImageStyle(imageId, styleText) {
+  const style = normalizeReferenceStyle(styleText);
+  const record = await referenceDbRequest('readwrite', store => {
+    const request = store.get(imageId);
+    request.onsuccess = () => {
+      if (request.result) store.put({ ...request.result, style });
+    };
+    return request;
+  });
+  if (!record) throw new Error('参考图已删除');
+  if (state.referenceImages.has(imageId)) state.referenceImages.set(imageId, { ...record, style });
+  renderReferenceCharacters();
+  renderReferenceMatchPreview();
+  setStatus('参考图风格已保存', 'ok');
 }
 
 async function removeReferenceImage(imageId) {
@@ -2045,7 +2088,9 @@ function buildReferenceExport(characterIds = null) {
   const allowed = characterIds ? new Set(characterIds) : null;
   const characters = getReferenceCharacters().filter(item => !allowed || allowed.has(item.id));
   const characterSet = new Set(characters.map(item => item.id));
-  const images = [...state.referenceImages.values()].filter(item => characterSet.has(item.characterId));
+  const images = [...state.referenceImages.values()]
+    .filter(item => characterSet.has(item.characterId))
+    .map(item => ({ ...item, style: normalizeReferenceStyle(item.style) }));
   return {
     type: 'oair-image2-character-reference-library',
     version: 1,
@@ -2110,6 +2155,7 @@ async function importReferenceLibrary(file) {
     const record = {
       id: state.referenceImages.has(source.id) ? newId('image') : String(source.id || newId('image')),
       characterId,
+      style: normalizeReferenceStyle(source.style),
       fileName: String(source.fileName || 'imported-reference.png'),
       mimeType: String(source.mimeType || 'image/png'),
       size: Number(source.size) || 0,
@@ -2672,6 +2718,58 @@ function makeReferenceButton(text, className = 'secondary') {
   return button;
 }
 
+function renderReferenceImage(character, record) {
+  const item = makeEl('div');
+  item.className = 'oair-reference-image';
+  const image = makeEl('img');
+  image.src = record.dataUrl;
+  image.alt = `${character.name}的参考图`;
+  image.loading = 'lazy';
+  bindImageActions(image, record.dataUrl, `${character.name} 参考图`);
+  const meta = makeEl('div');
+  meta.className = 'oair-reference-image-meta';
+  meta.textContent = `${record.fileName || '参考图'}\n${record.width || '?'}x${record.height || '?'} · ${Math.max(1, Math.round((record.size || 0) / 1024))} KB`;
+
+  const form = makeEl('form');
+  form.className = 'oair-reference-image-style';
+  const field = makeEl('label');
+  field.className = 'oair-field oair-reference-style-field';
+  field.textContent = '风格';
+  const input = makeEl('input');
+  input.type = 'text';
+  input.value = normalizeReferenceStyle(record.style);
+  input.placeholder = '留空为默认';
+  field.appendChild(input);
+  const actions = makeEl('div');
+  actions.className = 'oair-btn-row';
+  const save = makeReferenceButton('保存风格');
+  save.type = 'submit';
+  const remove = makeReferenceButton('删除图片', 'danger');
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    save.disabled = true;
+    input.disabled = true;
+    remove.disabled = true;
+    try {
+      await updateReferenceImageStyle(record.id, input.value);
+    } catch (error) {
+      setStatus(`保存参考图风格失败：${error.message}`, 'error');
+    } finally {
+      save.disabled = false;
+      input.disabled = false;
+      remove.disabled = false;
+    }
+  });
+  remove.addEventListener('click', () => removeReferenceImage(record.id).catch(error => {
+    setStatus(`删除图片失败：${error.message}`, 'error');
+  }));
+  actions.append(save, remove);
+  form.append(field, actions);
+  item.append(image, meta, form);
+  return item;
+}
+
 function renderReferenceCharacters() {
   const list = q('#oair_reference_character_list');
   if (!list) return;
@@ -2689,6 +2787,12 @@ function renderReferenceCharacters() {
 
   for (const character of characters) {
     const images = referenceImagesForCharacter(character.id);
+    const groups = new Map();
+    for (const image of images) {
+      const style = normalizeReferenceStyle(image.style);
+      if (!groups.has(style)) groups.set(style, []);
+      groups.get(style).push(image);
+    }
     const card = makeEl('section');
     card.className = 'oair-reference-card';
     card.dataset.characterId = character.id;
@@ -2739,6 +2843,39 @@ function renderReferenceCharacters() {
     notesInput.addEventListener('change', () => updateReferenceCharacter(character.id, { notes: notesInput.value }));
     notesField.appendChild(notesInput);
 
+    const styleFields = makeEl('div');
+    styleFields.className = 'oair-grid-2';
+    const styleField = makeEl('label');
+    styleField.className = 'oair-field oair-reference-style-field';
+    styleField.textContent = '出图参考图风格';
+    const styleSelect = makeEl('select');
+    const styles = [null, ...new Set(['', ...groups.keys()])];
+    if (!styles.includes(character.referenceStyle)) styles.push(character.referenceStyle);
+    for (const style of styles) {
+      const option = makeEl('option');
+      if (style === null) {
+        option.textContent = '跟随全局';
+      } else {
+        const label = style === '' ? '固定使用默认（留空）' : style;
+        option.textContent = groups.has(style) ? label : `${label}（无匹配图）`;
+      }
+      option.selected = style === character.referenceStyle;
+      styleSelect.appendChild(option);
+    }
+    styleSelect.addEventListener('change', () => {
+      updateReferenceCharacter(character.id, { referenceStyle: styles[styleSelect.selectedIndex] });
+    });
+    styleField.appendChild(styleSelect);
+
+    const uploadField = makeEl('label');
+    uploadField.className = 'oair-field oair-reference-style-field';
+    uploadField.textContent = '本次上传的风格';
+    const uploadStyle = makeEl('input');
+    uploadStyle.type = 'text';
+    uploadStyle.placeholder = '留空为默认';
+    uploadField.appendChild(uploadStyle);
+    styleFields.append(styleField, uploadField);
+
     const actions = makeEl('div');
     actions.className = 'oair-btn-row';
     const upload = makeReferenceButton('上传参考图', '');
@@ -2749,7 +2886,7 @@ function renderReferenceCharacters() {
     fileInput.hidden = true;
     upload.addEventListener('click', () => fileInput.click());
     fileInput.addEventListener('change', () => {
-      handleReferenceFiles(character.id, fileInput.files).catch(error => {
+      handleReferenceFiles(character.id, fileInput.files, uploadStyle.value).catch(error => {
         setStatus(`参考图导入失败：${error.message}`, 'error');
         addLog('error', '参考图导入失败', { character: character.name, error: error.message });
       });
@@ -2762,28 +2899,19 @@ function renderReferenceCharacters() {
     }));
     actions.append(upload, exportButton, deleteButton, fileInput);
 
-    const imageGrid = makeEl('div');
-    imageGrid.className = 'oair-reference-image-grid';
-    for (const imageRecord of images) {
-      const item = makeEl('div');
-      item.className = 'oair-reference-image';
-      const image = makeEl('img');
-      image.src = imageRecord.dataUrl;
-      image.alt = `${character.name} reference`;
-      image.loading = 'lazy';
-      bindImageActions(image, imageRecord.dataUrl, `${character.name} 参考图`);
-      const meta = makeEl('div');
-      meta.className = 'oair-reference-image-meta';
-      meta.textContent = `${imageRecord.fileName || '参考图'}\n${imageRecord.width || '?'}x${imageRecord.height || '?'} · ${Math.max(1, Math.round((imageRecord.size || 0) / 1024))} KB`;
-      const remove = makeReferenceButton('删除图片', 'danger');
-      remove.addEventListener('click', () => removeReferenceImage(imageRecord.id).catch(error => {
-        setStatus(`删除图片失败：${error.message}`, 'error');
-      }));
-      item.append(image, meta, remove);
-      imageGrid.appendChild(item);
+    card.append(head, fields, notesField, styleFields, actions);
+    for (const [style, groupImages] of groups) {
+      const group = makeEl('div');
+      group.className = 'oair-reference-style-group';
+      const groupTitle = makeEl('strong');
+      groupTitle.textContent = referenceStyleLabel(style);
+      const groupGrid = makeEl('div');
+      groupGrid.className = 'oair-reference-image-grid';
+      groupGrid.append(...groupImages.map(record => renderReferenceImage(character, record)));
+      group.append(groupTitle, groupGrid);
+      card.appendChild(group);
     }
 
-    card.append(head, fields, notesField, actions, imageGrid);
     list.appendChild(card);
   }
 }
@@ -2797,9 +2925,14 @@ function renderReferenceMatchPreview() {
     return;
   }
   const context = resolveReferenceContext(prompt);
-  output.textContent = context.images.length
-    ? `将匹配：${context.characters.map(item => `${item.name}（${item.imageCount} 图）`).join('、')}`
-    : '没有匹配到同时启用且已上传图片的角色，将使用普通文生图。';
+  const lines = context.matches.map(({ id, name, style, imageCount }) => {
+    const title = `${name} · ${referenceStyleLabel(style)}`;
+    if (!imageCount) return `${title} · 无匹配图`;
+    const files = context.images.filter(image => image.characterId === id).map(image => image.fileName);
+    return `${title} · ${imageCount} 张（${files.join('、')}）`;
+  });
+  if (!context.images.length) lines.push('本次使用文生图。');
+  output.textContent = lines.join('\n');
 }
 
 function switchPanelTab(tabName) {

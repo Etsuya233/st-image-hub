@@ -264,10 +264,16 @@
 .oair-reference-card { display:grid; gap:8px; padding:10px; border:1px solid rgba(255,255,255,.13); border-radius:6px; background:rgba(0,0,0,.18); }
 .oair-reference-card-head { display:flex; align-items:center; gap:8px; min-height:28px; }
 .oair-reference-card-head strong { flex:1; overflow-wrap:anywhere; }
+.oair-reference-style-field { min-width:0; font-size:12px; color:rgba(233,238,245,.82); }
+.oair-reference-style-group { display:grid; gap:6px; min-width:0; padding-top:8px; border-top:1px solid rgba(255,255,255,.13); }
+.oair-reference-style-group > strong { font-size:12px; overflow-wrap:anywhere; }
 .oair-reference-image-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(138px,1fr)); gap:8px; }
 .oair-reference-image { display:grid; gap:6px; align-content:start; min-width:0; padding:6px; background:rgba(255,255,255,.045); border-radius:5px; }
 .oair-reference-image img { width:100%; aspect-ratio:1; object-fit:contain; background:rgba(0,0,0,.28); border-radius:4px; cursor:zoom-in; }
 .oair-reference-image-meta { min-height:34px; white-space:pre-line; overflow-wrap:anywhere; color:rgba(233,238,245,.68); font-size:11px; line-height:1.4; }
+.oair-reference-image-style { display:grid; gap:6px; }
+.oair-reference-image-style .oair-btn { flex:1; padding:4px; font-size:11px; }
+#oair_reference_match_preview { white-space:pre-line; overflow-wrap:anywhere; }
 #oair_reference_match_preview { padding:8px; border-radius:5px; background:rgba(25,38,52,.72); color:#b9ddfa; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
 @media (max-width: 620px) {
   .oair-grid-2, .oair-grid-3 { grid-template-columns: 1fr; }

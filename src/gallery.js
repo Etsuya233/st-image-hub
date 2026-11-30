@@ -159,7 +159,10 @@ export function createGallery(root, { openLightbox, setStatus }) {
                 ['保存时累计耗时', elapsedText(record.totalMs)],
                 ['请求次数', record.attempts == null ? '未记录' : String(record.attempts)],
                 ['模型 / 尺寸', `${record.parameters?.model ?? '未记录'} / ${record.parameters?.size ?? '未记录'}`],
-                ['参考图', references.length ? references.map(item => `${item.characterName}：${item.fileName}`).join('、') : '未使用'],
+                ['参考图', references.length ? references.map(({ characterName, fileName, style }) => {
+                    const label = typeof style === 'string' ? ` · ${style || '默认（留空）'}` : '';
+                    return `${characterName}${label}：${fileName}`;
+                }).join('、') : '未使用'],
             ],
             submittedPrompt: typeof record.submittedPrompt === 'string' ? record.submittedPrompt : JSON.stringify(record.submittedPrompt, null, 2),
             json: JSON.stringify(record, null, 2),

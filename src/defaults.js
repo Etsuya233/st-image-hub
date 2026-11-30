@@ -173,6 +173,7 @@ export const defaultSettings = {
   summaryWorldbookEntryLimit: 24,
 
   referenceEnabled: true,
+  referenceDefaultStyle: '',
   referenceRequestMode: 'auto',
   referenceServiceUrl: '',
   referenceJsonField: 'images',
