@@ -1,7 +1,24 @@
 import { saveBase64AsFile, uuidv4 } from '/scripts/utils.js';
 import { user_avatar } from '/scripts/personas.js';
+import { blobToDataUrl, createThumbnail, createThumbnailLoader, queueThumbnail } from './thumbnails.js';
 
 const folder = 'open-image2';
+const thumbnailFolder = 'open-image2-thumbnails';
+const metadataConcurrency = 8;
+
+async function saveThumbnail(blob, id) {
+    const thumbnail = await createThumbnail(blob);
+    const dataUrl = await blobToDataUrl(thumbnail);
+    return saveBase64AsFile(dataUrl.split(',')[1], thumbnailFolder, id, 'jpg');
+}
+
+async function backfillThumbnail(record) {
+    const response = await fetch(record.imagePath);
+    if (!response.ok) throw new Error(`读取原图失败：${response.status}`);
+    const path = await saveThumbnail(await response.blob(), record.id);
+    // The initial thumbnail URL may have a cached 404.
+    return `${path}?preview=1`;
+}
 
 export function captureSource(messageId) {
     const c = SillyTavern.getContext();
@@ -32,14 +49,8 @@ export async function saveGeneratedImage(url, metadata) {
     const blob = await response.blob();
     const format = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }[blob.type];
     if (!format) throw new Error(`不支持的生成图片类型：${blob.type}`);
-    const dataUrl = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(blob);
-    });
     const id = uuidv4();
-    const imagePath = await saveBase64AsFile(dataUrl.split(',')[1], folder, id, format);
+    const imagePath = await saveBase64AsFile((await blobToDataUrl(blob)).split(',')[1], folder, id, format);
     const savedAt = new Date().toISOString();
     const record = { version: 1, id, imagePath, ...metadata, savedAt,
         totalMs: new Date(savedAt) - new Date(metadata.startedAt) };
@@ -51,6 +62,11 @@ export async function saveGeneratedImage(url, metadata) {
         body: JSON.stringify({ name: `open-image2-${id}.json`, data: btoa(binary) }),
     });
     if (!upload.ok) throw new Error(`图片已保存到 ${imagePath}，元数据保存失败：${upload.status}`);
+    try {
+        await queueThumbnail(() => saveThumbnail(blob, id));
+    } catch (error) {
+        console.warn('[Image Hub] 保存缩略图失败', error);
+    }
     return record;
 }
 
@@ -60,12 +76,16 @@ export async function listImages() {
         body: JSON.stringify({ folder, sortField: 'date', sortOrder: 'desc' }) });
     if (!response.ok) throw new Error(`读取图片目录失败：${response.status}`);
     const names = await response.json();
-    const records = await Promise.all(names.map(async name => {
-        const id = name.substring(0, name.lastIndexOf('.'));
-        const metadata = await fetch(`/user/files/open-image2-${id}.json`, { cache: 'no-store' });
-        if (!metadata.ok) throw new Error(`图片 ${name} 的元数据读取失败：${metadata.status}`);
-        return metadata.json();
-    }));
+    const records = [];
+    for (let start = 0; start < names.length; start += metadataConcurrency) {
+        const batch = await Promise.all(names.slice(start, start + metadataConcurrency).map(async name => {
+            const id = name.substring(0, name.lastIndexOf('.'));
+            const metadata = await fetch(`/user/files/open-image2-${id}.json`, { cache: 'no-store' });
+            if (!metadata.ok) throw new Error(`图片 ${name} 的元数据读取失败：${metadata.status}`);
+            return metadata.json();
+        }));
+        records.push(...batch);
+    }
     records.sort((a, b) => new Date(b.startedAt) - new Date(a.startedAt));
     return records;
 }
@@ -118,12 +138,15 @@ function groupByDay(records) {
 
 export function createGallery(root, { openLightbox, setStatus }) {
     const find = selector => root.querySelector(selector);
+    const thumbnails = createThumbnailLoader(find('.oair-panel-body'));
     const selectAll = find('#oair_gallery_select_all');
     const download = find('#oair_gallery_download');
     const selected = new Set();
     let records = [];
     let visibleRecords = [];
     let loaded = false;
+    let loading;
+    const addedWhileLoading = [];
     const updateSelectionControls = () => {
         selectAll.disabled = visibleRecords.length === 0;
         selectAll.checked = selected.size > 0 && selected.size === visibleRecords.length;
@@ -176,10 +199,16 @@ export function createGallery(root, { openLightbox, setStatus }) {
         const thumb = document.createElement('span');
         thumb.className = 'oair-thumb';
         const image = document.createElement('img');
-        image.src = record.imagePath;
         image.alt = record.prompt || '生成的图片';
         image.loading = 'lazy';
-        image.addEventListener('error', () => thumb.classList.add('is-broken'));
+        image.decoding = 'async';
+        const markBroken = () => thumb.classList.add('is-broken');
+        image.addEventListener('error', () => {
+            if (!image.isConnected) return;
+            image.addEventListener('error', markBroken, { once: true });
+            thumbnails.observe(image, () => backfillThumbnail(record), markBroken);
+        }, { once: true });
+        image.src = `/user/images/${thumbnailFolder}/${encodeURIComponent(record.id)}.jpg`;
         thumb.append(image);
         const metadata = [];
         const references = record.references?.length ?? 0;
@@ -284,6 +313,7 @@ export function createGallery(root, { openLightbox, setStatus }) {
             ? String(records.length) : `${visibleRecords.length} / ${records.length}`;
         renderChips();
         const box = find('#oair_generated_gallery');
+        thumbnails.reset();
         box.replaceChildren();
         if (!visibleRecords.length) {
             box.append(records.length
@@ -348,40 +378,54 @@ export function createGallery(root, { openLightbox, setStatus }) {
         event.stopPropagation();
         clearFilters();
     });
+    const loadRecords = async () => {
+        const box = find('#oair_generated_gallery');
+        if (!loaded) {
+            const grid = document.createElement('div');
+            grid.className = 'oair-gallery-tiles';
+            grid.append(...Array.from({ length: 8 }, () => {
+                const skeleton = document.createElement('div');
+                skeleton.className = 'oair-tile-skeleton';
+                return skeleton;
+            }));
+            box.replaceChildren(grid);
+        }
+        try {
+            records = await listImages();
+            if (addedWhileLoading.length) {
+                const persistedIds = new Set(records.map(record => record.id));
+                records.unshift(...addedWhileLoading.filter(record => !persistedIds.has(record.id)));
+            }
+            loaded = true;
+            updateOptions();
+            render();
+        } catch (error) {
+            loaded = false;
+            records = [];
+            visibleRecords = [];
+            selected.clear();
+            updateSelectionControls();
+            thumbnails.reset();
+            find('#oair_gallery_count').textContent = '0';
+            box.replaceChildren(emptyBox(error.message, false));
+            throw error;
+        }
+    };
     return {
-        async load() {
-            const box = find('#oair_generated_gallery');
-            if (!loaded) {
-                const grid = document.createElement('div');
-                grid.className = 'oair-gallery-tiles';
-                grid.append(...Array.from({ length: 8 }, () => {
-                    const skeleton = document.createElement('div');
-                    skeleton.className = 'oair-tile-skeleton';
-                    return skeleton;
-                }));
-                box.replaceChildren(grid);
-            }
-            try {
-                records = await listImages();
-                loaded = true;
-                updateOptions();
-                render();
-            } catch (error) {
-                loaded = false;
-                records = [];
-                visibleRecords = [];
-                selected.clear();
-                updateSelectionControls();
-                find('#oair_gallery_count').textContent = '0';
-                box.replaceChildren(emptyBox(error.message, false));
-                throw error;
-            }
+        load() {
+            loading ??= loadRecords().finally(() => {
+                addedWhileLoading.length = 0;
+                loading = null;
+            });
+            return loading;
         },
         add(record) {
+            if (loading) addedWhileLoading.unshift(record);
             records.unshift(record);
             loaded = true;
             updateOptions();
             render();
         },
+        dispose: thumbnails.reset,
     };
 }

@@ -1,4 +1,5 @@
 import { captureSource, sourceIsCurrent, saveGeneratedImage, listImages, createGallery } from './gallery.js';
+import { blobToDataUrl, createThumbnail, createThumbnailLoader } from './thumbnails.js';
 import { createEntries } from './entry.js';
 import { imageRequestHeaders, settingsWithGenerationConfig } from './generation-config.js';
 import { createGenerationConfigControls } from './generation-config-ui.js';
@@ -26,6 +27,7 @@ const MAX_LOGS = 120;
 const MAX_RENDERED_LOGS = 40;
 let panelHtml;
 let generatedGallery;
+let referenceThumbnails;
 
 const state = {
   settings: { ...defaultSettings },
@@ -479,6 +481,26 @@ async function listReferenceImageRecords() {
 
 async function putReferenceImageRecord(record) {
   await referenceDbRequest('readwrite', store => store.put(record));
+}
+
+async function getReferenceThumbnail(record) {
+  const cached = state.referenceImages.get(record.id);
+  if (cached?.dataUrl === record.dataUrl && cached.thumbnailDataUrl) return cached.thumbnailDataUrl;
+  const thumbnailDataUrl = await blobToDataUrl(await createThumbnail(dataUrlToBlob(record.dataUrl), uiDoc()));
+  try {
+    await referenceDbRequest('readwrite', store => {
+      const request = store.get(record.id);
+      request.onsuccess = () => {
+        if (request.result?.dataUrl === record.dataUrl) store.put({ ...request.result, thumbnailDataUrl });
+      };
+      return request;
+    });
+  } catch (error) {
+    console.warn('[Image Hub] 缓存参考图缩略图失败', error);
+  }
+  const current = state.referenceImages.get(record.id);
+  if (current?.dataUrl === record.dataUrl) current.thumbnailDataUrl = thumbnailDataUrl;
+  return thumbnailDataUrl;
 }
 
 async function deleteReferenceImageRecord(imageId) {
@@ -2090,7 +2112,7 @@ function buildReferenceExport(characterIds = null) {
   const characterSet = new Set(characters.map(item => item.id));
   const images = [...state.referenceImages.values()]
     .filter(item => characterSet.has(item.characterId))
-    .map(item => ({ ...item, style: normalizeReferenceStyle(item.style) }));
+    .map(({ thumbnailDataUrl, ...item }) => ({ ...item, style: normalizeReferenceStyle(item.style) }));
   return {
     type: 'oair-image2-character-reference-library',
     version: 1,
@@ -2722,9 +2744,11 @@ function renderReferenceImage(character, record) {
   const item = makeEl('div');
   item.className = 'oair-reference-image';
   const image = makeEl('img');
-  image.src = record.dataUrl;
   image.alt = `${character.name}的参考图`;
   image.loading = 'lazy';
+  image.decoding = 'async';
+  if (record.thumbnailDataUrl) image.src = record.thumbnailDataUrl;
+  else referenceThumbnails.observe(image, () => getReferenceThumbnail(record));
   bindImageActions(image, record.dataUrl, `${character.name} 参考图`);
   const meta = makeEl('div');
   meta.className = 'oair-reference-image-meta';
@@ -2772,7 +2796,8 @@ function renderReferenceImage(character, record) {
 
 function renderReferenceCharacters() {
   const list = q('#oair_reference_character_list');
-  if (!list) return;
+  if (!list || state.activeTab !== 'references') return;
+  referenceThumbnails.reset();
   list.innerHTML = '';
   const characters = getReferenceCharacters();
   const count = q('#oair_reference_character_count');
@@ -3280,6 +3305,8 @@ function makeUi() {
   enablePanelResize();
   bindPanelLayout();
   generatedGallery = createGallery(panel, { openLightbox: openImageLightbox, setStatus });
+  referenceThumbnails = createThumbnailLoader(panel.querySelector('.oair-panel-body'));
+  state.disposers.push(generatedGallery.dispose, referenceThumbnails.reset);
 
   state.entries = createEntries({
     doc,
