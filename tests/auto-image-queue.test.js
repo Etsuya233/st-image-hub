@@ -87,6 +87,31 @@ function fixture({ matchedImages = [] } = {}) {
   };
 }
 
+for (const mode of ['图片标签', '补救生成']) {
+  test(`自动生图只按${mode}的绘图提示词匹配参考图`, async () => {
+    const f = fixture();
+    const prompt = '陈谦文和宇佐美朝彦坐在窗边。';
+    const story = '秋元悦也和方亦楷已经离开。';
+    const matchInputs = [];
+    f.context.resolveReferenceContext = text => {
+      matchInputs.push(text.trim());
+      return { matches: [], characters: [], images: [] };
+    };
+    if (mode === '图片标签') {
+      f.context.extractPicPrompts = () => ({ prompts: [prompt], cleaned: story });
+      f.receive(`${story}<pic prompt="${prompt}">`);
+    } else {
+      f.state.settings.autoFallbackWhenNoPic = true;
+      f.context.generateFallbackPromptFromMessage = async () => prompt;
+      f.receive(story);
+    }
+    await f.tick();
+    assert.deepEqual(matchInputs, [prompt]);
+    f.pending.shift().finish();
+    await f.tick();
+  });
+}
+
 test('事件立即返回，生图串行，两个回复的图片各自写回', async () => {
   const f = fixture();
   assert.equal(f.receive('pic:first'), undefined);

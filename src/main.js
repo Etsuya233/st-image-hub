@@ -1208,7 +1208,7 @@ async function processPromptToImage(prompt, options = {}) {
     if (!prompt?.trim()) throw new Error('绘图提示词为空');
     updateStep('config', 'ok', '配置读取成功');
 
-    const referenceContext = resolveReferenceContext(`${prompt}\n${options.matchText || ''}`);
+    const referenceContext = resolveReferenceContext(prompt);
     const referenceDetail = referenceContext.images.length
       ? `匹配 ${referenceContext.characters.map(item => item.name).join('、')}，选出 ${referenceContext.images.length} 张参考图`
       : '未匹配到可用角色参考图，使用文生图';
@@ -1216,7 +1216,6 @@ async function processPromptToImage(prompt, options = {}) {
     addLog('info', '角色参考图匹配完成', {
       enabled: state.settings.referenceEnabled,
       prompt,
-      matchText: options.matchText || '',
       characters: referenceContext.matches.map(item => ({
         id: item.id,
         name: item.name,
@@ -1429,7 +1428,7 @@ async function runAutoImageJob(job) {
   }
 
   await processPromptToImage(prompt, {
-    messageId, sourceSnapshot, cleanedMessage, keepSteps: true, matchText: message.message || '', autoJob: job,
+    messageId, sourceSnapshot, cleanedMessage, keepSteps: true, autoJob: job,
   });
 }
 
