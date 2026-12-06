@@ -1,3 +1,4 @@
+import { mountImageViewer } from './image-viewer.js';
 import { captureSource, sourceIsCurrent, saveGeneratedImage, listImages, createGallery } from './gallery.js';
 import { blobToDataUrl, createThumbnail, createThumbnailLoader } from './thumbnails.js';
 import { createEntries } from './entry.js';
@@ -28,6 +29,7 @@ const MAX_RENDERED_LOGS = 40;
 let panelHtml;
 let generatedGallery;
 let referenceThumbnails;
+let dismissImageLightbox;
 
 const state = {
   settings: { ...defaultSettings },
@@ -1007,7 +1009,7 @@ async function saveImage(url) {
 }
 
 function closeImageLightbox() {
-  q('#oair_lightbox')?.remove();
+  dismissImageLightbox?.();
 }
 
 function lightboxField(doc, label, value, tag = 'span') {
@@ -1051,47 +1053,106 @@ function buildLightboxMeta(doc, meta, prompt) {
   return aside;
 }
 
-function openImageLightbox(url, prompt = '', meta = null) {
+function openImageLightbox(url, prompt = '', meta = null, { previewUrl, opener } = {}) {
   const href = String(url || '').trim();
   if (!href) return;
   closeImageLightbox();
   const doc = uiDoc();
-  const overlay = doc.createElement('div');
+  const previousFocus = opener || doc.activeElement;
+  const overlay = doc.createElement('dialog');
   overlay.id = 'oair_lightbox';
+  overlay.setAttribute('aria-labelledby', 'oair_lightbox_title');
   overlay.innerHTML = `
-    <div class="oair-lightbox-inner" role="dialog" aria-modal="true">
+    <div class="oair-lightbox-inner">
       <div class="oair-lightbox-toolbar">
-        <span class="oair-lightbox-title"></span>
-        <a class="oair-btn secondary" target="_blank" rel="noopener">打开原图</a>
-        <button class="oair-btn secondary" id="oair_lightbox_save" type="button">保存</button>
-        <button class="oair-btn secondary" id="oair_lightbox_close" type="button">关闭</button>
+        <span class="oair-lightbox-title" id="oair_lightbox_title"></span>
+        <div class="oair-lightbox-actions">
+          <button class="oair-btn secondary" id="oair_lightbox_details" type="button" aria-expanded="false" aria-controls="oair_lightbox_info" hidden>图片信息</button>
+          <a class="oair-btn secondary" target="_blank" rel="noopener">打开原图</a>
+          <button class="oair-btn secondary" id="oair_lightbox_save" type="button">保存</button>
+          <button class="oair-btn secondary" id="oair_lightbox_close" type="button" autofocus>关闭</button>
+        </div>
       </div>
-      <div class="oair-lightbox-view"></div>
+      <div class="oair-lightbox-controls" role="group" aria-label="图片查看操作">
+        <button class="oair-btn secondary" data-viewer-action="out" type="button" aria-label="缩小" title="缩小">−</button>
+        <output aria-label="相对适应屏幕的缩放比例" aria-live="off"></output>
+        <button class="oair-btn secondary" data-viewer-action="in" type="button" aria-label="放大" title="放大">+</button>
+        <button class="oair-btn secondary" data-viewer-action="left" type="button" aria-label="向左旋转 90°" title="向左旋转 90°">↶</button>
+        <button class="oair-btn secondary" data-viewer-action="right" type="button" aria-label="向右旋转 90°" title="向右旋转 90°">↷</button>
+        <button class="oair-btn secondary" data-viewer-action="fit" type="button">适应屏幕</button>
+      </div>
+      <div class="oair-lightbox-view">
+        <div class="oair-lightbox-viewport">
+          <img class="oair-lightbox-img" alt="原图" hidden>
+          <span class="oair-lightbox-status" role="status">正在加载原图…</span>
+        </div>
+      </div>
     </div>
   `;
   const view = overlay.querySelector('.oair-lightbox-view');
-  const image = doc.createElement('img');
-  image.className = 'oair-lightbox-img';
-  image.alt = 'Image Hub 大图预览';
-  image.src = href;
-  view.append(image);
-  overlay.querySelector('.oair-lightbox-title').textContent = meta?.title ?? '';
+  const details = overlay.querySelector('#oair_lightbox_details');
+  overlay.querySelector('.oair-lightbox-title').textContent = meta?.title || '图片查看器';
   overlay.querySelector('a.oair-btn').href = href;
+  let info;
   if (meta) {
-    view.classList.add('has-meta');
-    view.append(buildLightboxMeta(doc, meta, prompt));
+    info = buildLightboxMeta(doc, meta, prompt);
   } else if (prompt) {
-    const text = doc.createElement('pre');
-    text.className = 'oair-lightbox-prompt';
-    text.textContent = prompt;
-    view.append(text);
+    info = doc.createElement('pre');
+    info.className = 'oair-lightbox-prompt';
+    info.textContent = prompt;
   }
-  overlay.addEventListener('click', event => {
-    if (event.target === overlay) closeImageLightbox();
-  });
+  if (info) {
+    info.id = 'oair_lightbox_info';
+    info.hidden = true;
+    view.append(info);
+    details.hidden = false;
+    details.addEventListener('click', () => {
+      info.hidden = !info.hidden;
+      details.setAttribute('aria-expanded', String(!info.hidden));
+      view.classList.toggle('has-meta', !info.hidden);
+    });
+  }
   overlay.querySelector('#oair_lightbox_close').addEventListener('click', closeImageLightbox);
   overlay.querySelector('#oair_lightbox_save').addEventListener('click', () => saveImage(href));
-  doc.body.appendChild(overlay);
+  doc.body.append(overlay);
+  overlay.showModal();
+  const viewer = mountImageViewer({
+    viewport: overlay.querySelector('.oair-lightbox-viewport'),
+    image: overlay.querySelector('.oair-lightbox-img'),
+    status: overlay.querySelector('.oair-lightbox-status'),
+    controls: overlay.querySelector('.oair-lightbox-controls'),
+    previewUrl,
+    url: href,
+  });
+  dismissImageLightbox = () => {
+    dismissImageLightbox = undefined;
+    viewer.dispose();
+    overlay.close();
+    overlay.remove();
+    if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+  };
+  overlay.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeImageLightbox();
+  });
+  overlay.addEventListener('close', () => {
+    if (overlay.isConnected) closeImageLightbox();
+  });
+  overlay.addEventListener('keydown', event => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeImageLightbox();
+      return;
+    }
+    const action = ({ __proto__: null, '+': 'in', '=': 'in', '-': 'out', '0': 'reset' })[event.key];
+    if (action) {
+      event.preventDefault();
+      event.stopPropagation();
+      viewer.apply(action);
+    }
+  });
 }
 
 function bindImageActions(img, url, prompt = '') {
@@ -3383,11 +3444,6 @@ function makeUi() {
   bindProfilePreview();
 
   state.disposers.push(() => panel.remove());
-  const onKeyDown = event => {
-    if (event.key === 'Escape') closeImageLightbox();
-  };
-  doc.addEventListener('keydown', onKeyDown);
-  state.disposers.push(() => doc.removeEventListener('keydown', onKeyDown));
 
   bindDom('#oair_btn_close', 'click', () => setPanelVisible(false));
   bindDom('#oair_btn_save', 'click', saveSettings);
@@ -3544,7 +3600,7 @@ function destroy(reason = 'manual') {
   state.entries?.destroy();
   state.entries = null;
   qa('.oair-chat-image').forEach(el => el.remove());
-  q('#oair_lightbox')?.remove();
+  closeImageLightbox();
   while (state.disposers.length) {
     const dispose = state.disposers.pop();
     try {

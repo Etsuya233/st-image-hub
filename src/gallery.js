@@ -167,7 +167,7 @@ export function createGallery(root, { openLightbox, setStatus }) {
         find('#oair_gallery_to').value = '';
         render();
     };
-    const openDetails = record => {
+    const openDetails = (record, previewUrl, opener) => {
         if (!openLightbox) return;
         const chat = record.source?.chat ?? {};
         const references = record.references ?? [];
@@ -189,7 +189,7 @@ export function createGallery(root, { openLightbox, setStatus }) {
             ],
             submittedPrompt: typeof record.submittedPrompt === 'string' ? record.submittedPrompt : JSON.stringify(record.submittedPrompt, null, 2),
             json: JSON.stringify(record, null, 2),
-        });
+        }, { previewUrl, opener });
     };
     const createTile = record => {
         const tile = document.createElement('button');
@@ -236,7 +236,10 @@ export function createGallery(root, { openLightbox, setStatus }) {
         time.textContent = clockText(record.startedAt);
         caption.append(name, time);
         tile.append(thumb, caption);
-        tile.addEventListener('click', () => openDetails(record));
+        tile.addEventListener('click', () => {
+            const previewUrl = image.complete && image.naturalWidth ? image.currentSrc : undefined;
+            openDetails(record, previewUrl, tile);
+        });
         const card = document.createElement('div');
         card.className = 'oair-gallery-card';
         const selection = document.createElement('label');

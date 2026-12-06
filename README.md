@@ -43,6 +43,10 @@ D:\programming\SillyTavern\data\default-user\extensions\st-image-hub
 
 直接编辑源码后刷新 ST 页面即可，无需打包或重新导入脚本。浏览器仍显示旧版本时，使用 Ctrl+F5 强制刷新。安装脚本遇到已有的其他目录会报错，不会覆盖该目录。
 
+## 图库查看器
+
+在「生成图库」点开图片会加载原图。电脑用滚轮或双击缩放，手机用双指捏合或双击缩放，放大后都可以拖动查看细节。工具栏可以向左或向右旋转 90°、「适应屏幕」恢复全图，也可以展开「图片信息」查看 Prompt 和元数据。电脑上可用 `+` / `-` 缩放、`0` 恢复原始方向并适应屏幕、`Esc` 关闭。
+
 ## 从旧脚本迁移
 
 先在酒馆助手脚本库中关闭旧的 image2 脚本，再刷新 ST，避免重复生成和面板冲突。旧脚本可以保留作为备份。
@@ -61,6 +65,7 @@ D:\programming\SillyTavern\data\default-user\extensions\st-image-hub
 | `index.js` | 等待 ST 就绪后启动扩展 |
 | `src/main.js` | 图片请求、参考图库、面板交互与自动生图流程 |
 | `src/gallery.js` | ST 图片与元数据保存、来源快照、生成图库展示与筛选 |
+| `src/image-viewer.js` | 大图缩放、旋转、拖动及手势处理 |
 | `src/tavern.js` | ST 原生聊天读写、提示注入、世界书与文本生成接口、设置迁移 |
 | `src/entry.js` | 生图入口（魔法棒菜单项与悬浮窗按钮）与酒馆扩展设置里的入口选项 |
 | `src/defaults.js` | 默认设置与提示词 |
