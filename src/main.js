@@ -1070,21 +1070,23 @@ function openImageLightbox(url, prompt = '', meta = null, { previewUrl, opener }
           <button class="oair-btn secondary" id="oair_lightbox_details" type="button" aria-expanded="false" aria-controls="oair_lightbox_info" hidden>图片信息</button>
           <a class="oair-btn secondary" target="_blank" rel="noopener">打开原图</a>
           <button class="oair-btn secondary" id="oair_lightbox_save" type="button">保存</button>
-          <button class="oair-btn secondary" id="oair_lightbox_close" type="button" autofocus>关闭</button>
         </div>
-      </div>
-      <div class="oair-lightbox-controls" role="group" aria-label="图片查看操作">
-        <button class="oair-btn secondary" data-viewer-action="out" type="button" aria-label="缩小" title="缩小">−</button>
-        <output aria-label="相对适应屏幕的缩放比例" aria-live="off"></output>
-        <button class="oair-btn secondary" data-viewer-action="in" type="button" aria-label="放大" title="放大">+</button>
-        <button class="oair-btn secondary" data-viewer-action="left" type="button" aria-label="向左旋转 90°" title="向左旋转 90°">↶</button>
-        <button class="oair-btn secondary" data-viewer-action="right" type="button" aria-label="向右旋转 90°" title="向右旋转 90°">↷</button>
-        <button class="oair-btn secondary" data-viewer-action="fit" type="button">适应屏幕</button>
+        <button class="oair-btn secondary" id="oair_lightbox_close" type="button" autofocus>关闭</button>
       </div>
       <div class="oair-lightbox-view">
-        <div class="oair-lightbox-viewport">
-          <img class="oair-lightbox-img" alt="原图" hidden>
-          <span class="oair-lightbox-status" role="status">正在加载原图…</span>
+        <div class="oair-lightbox-image-column">
+          <div class="oair-lightbox-viewport">
+            <img class="oair-lightbox-img" alt="原图" hidden>
+            <span class="oair-lightbox-status" role="status">正在加载原图…</span>
+          </div>
+          <div class="oair-lightbox-controls" role="group" aria-label="图片查看操作">
+            <button class="oair-btn secondary" data-viewer-action="out" type="button" aria-label="缩小" title="缩小">−</button>
+            <output aria-label="相对适应屏幕的缩放比例" aria-live="off"></output>
+            <button class="oair-btn secondary" data-viewer-action="in" type="button" aria-label="放大" title="放大">+</button>
+            <button class="oair-btn secondary" data-viewer-action="left" type="button" aria-label="向左旋转 90°" title="向左旋转 90°">↶</button>
+            <button class="oair-btn secondary" data-viewer-action="right" type="button" aria-label="向右旋转 90°" title="向右旋转 90°">↷</button>
+            <button class="oair-btn secondary" data-viewer-action="fit" type="button">适应屏幕</button>
+          </div>
         </div>
       </div>
     </div>
