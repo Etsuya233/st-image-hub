@@ -186,7 +186,7 @@
   color: #e9eef5;
   background: transparent;
 }
-#oair_lightbox[open] { display:grid; place-items:center; }
+#oair_lightbox[open] { display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); place-items:center; }
 #oair_lightbox::backdrop { background:rgba(0,0,0,.78); }
 #oair_lightbox, #oair_lightbox * { box-sizing: border-box; }
 #oair_lightbox [hidden] { display: none !important; }
@@ -201,6 +201,7 @@
 .oair-lightbox-toolbar { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px; }
 .oair-lightbox-title { color:#fff; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:700; }
 .oair-lightbox-actions, .oair-lightbox-controls { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
+.oair-lightbox-back-label { display:none; }
 #oair_lightbox .oair-btn { display:inline-flex; justify-content:center; align-items:center; text-decoration:none; touch-action:manipulation; }
 #oair_lightbox .oair-btn:disabled { opacity:.45; cursor:default; }
 #oair_lightbox :is(button, a, summary):focus-visible { outline:2px solid #9bdcff; outline-offset:-2px; }
@@ -210,7 +211,7 @@
 .oair-lightbox-controls button[data-viewer-action]:not([data-viewer-action="fit"]) { min-width:32px; font-size:18px; line-height:1; }
 .oair-lightbox-controls output { min-width:5ch; text-align:center; font-size:12px; font-variant-numeric:tabular-nums; }
 .oair-lightbox-view { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); gap:8px; min-height:0; }
-.oair-lightbox-view.has-meta { grid-template-columns:minmax(0,1fr) minmax(260px,320px); }
+#oair_lightbox.has-meta .oair-lightbox-view { grid-template-columns:minmax(0,1fr) minmax(260px,320px); }
 .oair-lightbox-viewport {
   position: relative;
   min-width: 0;
@@ -282,9 +283,15 @@
   font-size: 12px;
   line-height: 1.45;
 }
-@media (max-width: 700px) {
-  .oair-lightbox-view.has-meta { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) minmax(0,35%); }
+@media (max-width: 700px), (max-height: 500px) and (pointer: coarse) {
   .oair-lightbox-inner { width:100%; height:100%; }
+  #oair_lightbox.has-meta { background:#0c1016; }
+  #oair_lightbox.has-meta .oair-lightbox-view { grid-template-columns:minmax(0,1fr); }
+  #oair_lightbox.has-meta .oair-lightbox-image-column,
+  #oair_lightbox.has-meta .oair-lightbox-actions > :not(#oair_lightbox_details),
+  #oair_lightbox.has-meta .oair-lightbox-info-label { display:none; }
+  #oair_lightbox.has-meta .oair-lightbox-back-label { display:inline; }
+  #oair_lightbox.has-meta .oair-lightbox-meta pre { max-height:none; overflow:visible; }
 }
 @media (max-width: 500px) {
   .oair-lightbox-toolbar { grid-template-columns:minmax(0,1fr) auto; }

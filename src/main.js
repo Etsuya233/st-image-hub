@@ -1067,7 +1067,10 @@ function openImageLightbox(url, prompt = '', meta = null, { previewUrl, opener }
       <div class="oair-lightbox-toolbar">
         <span class="oair-lightbox-title" id="oair_lightbox_title"></span>
         <div class="oair-lightbox-actions">
-          <button class="oair-btn secondary" id="oair_lightbox_details" type="button" aria-expanded="false" aria-controls="oair_lightbox_info" hidden>图片信息</button>
+          <button class="oair-btn secondary" id="oair_lightbox_details" type="button" aria-expanded="false" aria-controls="oair_lightbox_info" hidden>
+            <span class="oair-lightbox-info-label">图片信息</span>
+            <span class="oair-lightbox-back-label">返回图片</span>
+          </button>
           <a class="oair-btn secondary" target="_blank" rel="noopener">打开原图</a>
           <button class="oair-btn secondary" id="oair_lightbox_save" type="button">保存</button>
         </div>
@@ -1106,20 +1109,22 @@ function openImageLightbox(url, prompt = '', meta = null, { previewUrl, opener }
   if (info) {
     info.id = 'oair_lightbox_info';
     info.hidden = true;
+    info.tabIndex = 0;
     view.append(info);
     details.hidden = false;
     details.addEventListener('click', () => {
       info.hidden = !info.hidden;
       details.setAttribute('aria-expanded', String(!info.hidden));
-      view.classList.toggle('has-meta', !info.hidden);
+      overlay.classList.toggle('has-meta', !info.hidden);
     });
   }
   overlay.querySelector('#oair_lightbox_close').addEventListener('click', closeImageLightbox);
   overlay.querySelector('#oair_lightbox_save').addEventListener('click', () => saveImage(href));
   doc.body.append(overlay);
   overlay.showModal();
+  const viewport = overlay.querySelector('.oair-lightbox-viewport');
   const viewer = mountImageViewer({
-    viewport: overlay.querySelector('.oair-lightbox-viewport'),
+    viewport,
     image: overlay.querySelector('.oair-lightbox-img'),
     status: overlay.querySelector('.oair-lightbox-status'),
     controls: overlay.querySelector('.oair-lightbox-controls'),
@@ -1149,7 +1154,7 @@ function openImageLightbox(url, prompt = '', meta = null, { previewUrl, opener }
       return;
     }
     const action = ({ __proto__: null, '+': 'in', '=': 'in', '-': 'out', '0': 'reset' })[event.key];
-    if (action) {
+    if (action && viewport.getClientRects().length) {
       event.preventDefault();
       event.stopPropagation();
       viewer.apply(action);
