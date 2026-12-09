@@ -331,6 +331,21 @@
 /* 第 4 步的提示词预设编辑器 */
 .oair-profile-editor { display:grid; gap:8px; padding:10px; border:1px solid rgba(255,255,255,.13); border-radius:6px; background:rgba(0,0,0,.2); }
 .oair-profile-editor[hidden] { display:none; }
+.oair-request-preview summary { cursor:pointer; color:#9bdcff; }
+.oair-request-preview[open] summary { margin-bottom:6px; }
+.oair-request-preview pre {
+  max-height:16rem;
+  overflow:auto;
+  margin:0;
+  padding:8px;
+  border:1px solid rgba(255,255,255,.13);
+  border-radius:6px;
+  background:rgba(0,0,0,.24);
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+  user-select:text;
+}
+#oair_preprocessor_error { color:#ff8e8e; }
 .oair-prompt-list-head { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; color:#fff; font-size:12px; font-weight:600; }
 .oair-save-state { margin-left:auto; font-size:11.5px; font-weight:500; color:rgba(233,238,245,.6); }
 .oair-save-state[data-tone="pending"] { color:#f2cf7e; }

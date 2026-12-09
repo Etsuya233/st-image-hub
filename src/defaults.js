@@ -156,6 +156,8 @@ export const defaultSettings = {
   retryMaxAttempts: 3,
   retryDelayMs: 5000,
   retryStatuses: '429,500,502,503,504',
+  promptPreprocessorPresets: [],
+  activePromptPreprocessorId: '',
   promptTemplate: '请根据以下提示词生成图片，并且只返回最终图片。\n\n{{prompt}}',
   extractionRegex: '/<pic[^>]*\\sprompt="([^"]+)"[^>]*>/g',
   responseImageRegex: '/!\\[[^\\]]*\\]\\(([^)\\s]+)\\)/g',

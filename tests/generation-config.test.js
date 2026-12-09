@@ -12,7 +12,7 @@ const settings = () => ({ ...structuredClone(defaultSettings),
   apiKey: 'test-secret', headers: [{ name: 'X-Project', value: 'project-secret' }],
 });
 
-test('配置文件完整往返，范围不包含整理 API、预设、图库和聊天行为', () => {
+test('配置文件完整往返，范围不包含整理 API、整理预设、图库和聊天行为', () => {
   const current = settings();
   current.extraBody = '{"quality":"high"}';
   const file = generationConfigFile(current, true);
@@ -42,6 +42,33 @@ test('不含密钥的导出省略整个凭据字段，导入保留本机凭据�
   const cleared = settingsWithGenerationConfig(current, { apiKey: '', headers: [], referenceServiceUrl: '' });
   assert.equal(cleared.apiKey, '');
   assert.deepEqual(cleared.headers, []);
+});
+
+test('生图配置携带 Prompt 前处理预设，旧版文件保留本机预设和选择', () => {
+  const preset = { id: 'anime', name: 'Anime', template: 'Line 1\n{{prompt}} — $&' };
+  const current = { ...settings(), promptPreprocessorPresets: [preset], activePromptPreprocessorId: preset.id };
+  const file = generationConfigFile(current, false);
+  const config = readGenerationConfig(JSON.stringify(file));
+  const restored = settingsWithGenerationConfig(settings(), config);
+  assert.deepEqual(restored.promptPreprocessorPresets, [preset]);
+  assert.equal(restored.activePromptPreprocessorId, preset.id);
+
+  delete file.config.promptPreprocessorPresets;
+  delete file.config.activePromptPreprocessorId;
+  const legacy = settingsWithGenerationConfig(current, readGenerationConfig(JSON.stringify(file)));
+  assert.deepEqual(legacy.promptPreprocessorPresets, [preset]);
+  assert.equal(legacy.activePromptPreprocessorId, preset.id);
+});
+
+test('导入拒绝无效的前处理预设和不存在的活动 ID', () => {
+  const current = settings();
+  const preset = { id: 'anime', name: 'Anime', template: '{{prompt}}' };
+  for (const presets of [[{ ...preset, id: '' }], [preset, preset], [{ ...preset, name: ' ' }], [{ ...preset, template: ' ' }]]) {
+    assert.throws(() => settingsWithGenerationConfig(current, { promptPreprocessorPresets: presets }));
+  }
+  assert.throws(() => settingsWithGenerationConfig(current, {
+    promptPreprocessorPresets: [preset], activePromptPreprocessorId: 'missing',
+  }));
 });
 
 test('文件类型、版本和所有字段完整校验，失败不修改当前配置', () => {

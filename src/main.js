@@ -4,6 +4,7 @@ import { blobToDataUrl, createThumbnail, createThumbnailLoader } from './thumbna
 import { createEntries } from './entry.js';
 import { imageRequestHeaders, settingsWithGenerationConfig } from './generation-config.js';
 import { createGenerationConfigControls } from './generation-config-ui.js';
+import { createPromptPreprocessorControls } from './prompt-preprocessor-ui.js';
 import * as tavern from './tavern.js';
 import { defaultSettings, DEFAULT_MAIN_PROMPT, DEFAULT_REFERENCE_PROMPT_TEMPLATE, IMAGE_PROMPT_WORDING_RULES, CONTEXT_SECTIONS, createDefaultProfiles, createDefaultProfileFor } from './defaults.js';
 
@@ -44,6 +45,7 @@ const state = {
   panel: null,
   entries: null,
   generationConfigControls: null,
+  promptPreprocessorControls: null,
   uiWindow: null,
   uiDocument: null,
   steps: new Map(),
@@ -272,7 +274,7 @@ function renderLogs() {
   }
 }
 
-function parseRegexFromSetting(setting, fallback) {
+function parseRegexFromSetting(setting, fallback, { silent = false } = {}) {
   const raw = String(setting || '').trim();
   try {
     const source = raw || fallback;
@@ -282,7 +284,7 @@ function parseRegexFromSetting(setting, fallback) {
     }
     return ensureGlobalRegex(new RegExp(source, 'g'));
   } catch (error) {
-    addLog('error', '正则解析失败，使用默认值', { raw, fallback, error: error.message });
+    if (!silent) addLog('error', '正则解析失败，使用默认值', { raw, fallback, error: error.message });
     const slash = fallback.match(/^\/([\s\S]*)\/([a-z]*)$/i);
     return ensureGlobalRegex(new RegExp(slash[1], slash[2]));
   }
@@ -300,10 +302,11 @@ function decodeHtmlEntities(text) {
   return textarea.value;
 }
 
-function extractPicPrompts(text) {
+function extractPicPrompts(text, { extractionRegex = state.settings.extractionRegex, silent = false } = {}) {
   const regex = parseRegexFromSetting(
-    state.settings.extractionRegex,
+    extractionRegex,
     '/<pic[^>]*\\sprompt="([^"]+)"[^>]*>/g',
+    { silent },
   );
   regex.lastIndex = 0;
   const prompts = [];
@@ -352,17 +355,17 @@ function compactPromptText(text, maxChars) {
   return { text: `${out.replace(/[，,、；;：:]*$/, '')}。`, truncated: true };
 }
 
-function normalizeImagePromptForBackend(prompt) {
+function normalizeImagePromptForBackend(prompt, settings = state.settings) {
   const original = String(prompt || '').trim();
   let text = original.replace(/\s+/g, ' ');
   const applied = [];
 
-  const maxChars = Math.max(0, Number(state.settings.maxImagePromptChars) || 0);
-  const compacted = state.settings.normalizeImagePrompt ? compactPromptText(text, maxChars) : { text, truncated: false };
+  const maxChars = Math.max(0, Number(settings.maxImagePromptChars) || 0);
+  const compacted = settings.normalizeImagePrompt ? compactPromptText(text, maxChars) : { text, truncated: false };
   text = compacted.text;
 
-  const prefix = String(state.settings.imageSafetyPrefix || '').trim();
-  if (state.settings.normalizeImagePrompt && prefix && !text.includes(prefix)) {
+  const prefix = String(settings.imageSafetyPrefix || '').trim();
+  if (settings.normalizeImagePrompt && prefix && !text.includes(prefix)) {
     text = `${prefix}${text}`;
   }
 
@@ -626,13 +629,13 @@ function referenceImagesForCharacter(characterId) {
     .sort((a, b) => Number(a.createdAt) - Number(b.createdAt));
 }
 
-function referenceCharacterLimit() {
-  return Math.max(1, Math.trunc(Number(state.settings.referenceMaxCharacters)) || 1);
+function referenceCharacterLimit(settings = state.settings) {
+  return Math.max(1, Math.trunc(Number(settings.referenceMaxCharacters)) || 1);
 }
 
-function matchReferenceCharacters(prompt, limit = referenceCharacterLimit()) {
-  if (!state.settings.referenceEnabled) return [];
-  const caseSensitive = Boolean(state.settings.referenceCaseSensitive);
+function matchReferenceCharacters(prompt, limit, settings = state.settings) {
+  if (!settings.referenceEnabled) return [];
+  const caseSensitive = Boolean(settings.referenceCaseSensitive);
   const normalize = value => {
     const text = String(value || '').normalize?.('NFKC') || String(value || '');
     return caseSensitive ? text : text.toLocaleLowerCase();
@@ -648,7 +651,7 @@ function matchReferenceCharacters(prompt, limit = referenceCharacterLimit()) {
     return source.includes(term);
   };
   const matches = [];
-  for (const character of getReferenceCharacters()) {
+  for (const character of normalizeReferenceCharacters(settings.referenceCharacters)) {
     if (!character.enabled) continue;
     const terms = [character.name, ...character.aliases]
       .map(item => String(item || '').trim())
@@ -659,17 +662,17 @@ function matchReferenceCharacters(prompt, limit = referenceCharacterLimit()) {
   }
   return matches
     .sort((a, b) => b.matchedTerm.length - a.matchedTerm.length || a.character.createdAt - b.character.createdAt)
-    .slice(0, limit);
+    .slice(0, limit ?? referenceCharacterLimit(settings));
 }
 
-function resolveReferenceContext(prompt) {
-  const defaultStyle = normalizeReferenceStyle(state.settings.referenceDefaultStyle);
-  const characterLimit = referenceCharacterLimit();
-  const imagesPerCharacter = Math.max(1, Number(state.settings.referenceImagesPerCharacter) || 1);
+function resolveReferenceContext(prompt, settings = state.settings) {
+  const defaultStyle = normalizeReferenceStyle(settings.referenceDefaultStyle);
+  const characterLimit = referenceCharacterLimit(settings);
+  const imagesPerCharacter = Math.max(1, Number(settings.referenceImagesPerCharacter) || 1);
   const matches = [];
   const characters = [];
   const images = [];
-  for (const { character, matchedTerm } of matchReferenceCharacters(prompt, Infinity)) {
+  for (const { character, matchedTerm } of matchReferenceCharacters(prompt, Infinity, settings)) {
     if (characters.length >= characterLimit) break;
     const style = character.referenceStyle ?? defaultStyle;
     const selected = referenceImagesForCharacter(character.id)
@@ -697,8 +700,10 @@ function fillPromptTemplate(template, prompt, referenceContext) {
     '{{reference_count}}': String(referenceContext.images.length),
     '{{reference_notes}}': notes,
   };
-  let result = String(template || '');
-  for (const [token, value] of Object.entries(replacements)) result = result.replaceAll(token, value);
+  let result = String(template || '').replace(
+    /\{\{(?:prompt|characters|character_names|reference_count|reference_notes)\}\}/g,
+    token => replacements[token],
+  );
   if (!result.includes(prompt)) result = `${result}\n\n${prompt}`;
   const orderedReferences = referenceContext.images.map((image, index) => `图${index + 1}：${image.characterName}`);
   return [
@@ -709,22 +714,43 @@ function fillPromptTemplate(template, prompt, referenceContext) {
   ].join('\n');
 }
 
-function resolveReferenceRequestMode(hasReferences) {
+function resolveReferenceRequestMode(hasReferences, settings = state.settings) {
   if (!hasReferences) return 'text-only';
-  const configured = String(state.settings.referenceRequestMode || 'auto');
+  const configured = String(settings.referenceRequestMode || 'auto');
   if (configured !== 'auto') return configured;
-  const url = String(state.settings.referenceServiceUrl || state.settings.serviceUrl || '');
+  const url = String(settings.referenceServiceUrl || settings.serviceUrl || '');
   if (/\/chat\/completions(?:\?|$|\/)?/i.test(url)) return 'chat-multimodal';
   if (/\/images\/edits(?:\?|$|\/)?/i.test(url)) return 'multipart-edit';
   return 'json-reference';
 }
 
-function buildImageRequest(prompt, matchedReferences = { characters: [], images: [] }) {
-  const settings = state.settings;
-  const normalized = normalizeImagePromptForBackend(prompt);
-  const backendPrompt = normalized.backendPrompt;
+function applyPromptPreprocessor(prompt, settings) {
+  const { activePromptPreprocessorId, promptPreprocessorPresets } = settings;
+  const preset = activePromptPreprocessorId && Array.isArray(promptPreprocessorPresets)
+    ? promptPreprocessorPresets.find(item => item?.id === activePromptPreprocessorId)
+    : null;
+  if (typeof preset?.template !== 'string' || !preset.template.trim()) {
+    return { prompt, preset: null };
+  }
+  const { id, name, template } = preset;
+  return {
+    prompt: template.includes('{{prompt}}')
+      ? template.replaceAll('{{prompt}}', () => prompt)
+      : `${template}\n\n${prompt}`,
+    preset: { id, name, template },
+  };
+}
+
+function buildImageRequest(
+  prompt,
+  matchedReferences = { characters: [], images: [] },
+  { settings = state.settings, preview = false } = {},
+) {
+  const normalized = normalizeImagePromptForBackend(prompt, settings);
+  const processed = applyPromptPreprocessor(normalized.backendPrompt, settings);
+  const backendPrompt = processed.prompt;
   const hasReferences = Boolean(matchedReferences.images.length);
-  const mode = resolveReferenceRequestMode(hasReferences);
+  const mode = resolveReferenceRequestMode(hasReferences, settings);
   const referenceField = String(settings.referenceJsonField || 'images').trim() || 'images';
   const singleReference = mode === 'json-reference' && /^(image|reference_image)$/i.test(referenceField);
   const referenceContext = singleReference
@@ -736,42 +762,47 @@ function buildImageRequest(prompt, matchedReferences = { characters: [], images:
   const finalPrompt = hasReferences
     ? fillPromptTemplate(settings.referencePromptTemplate, backendPrompt, referenceContext)
     : settings.promptTemplate.includes('{{prompt}}')
-      ? settings.promptTemplate.replaceAll('{{prompt}}', backendPrompt)
+      ? settings.promptTemplate.replaceAll('{{prompt}}', () => backendPrompt)
       : `${settings.promptTemplate}\n\n${backendPrompt}`;
   const extraBody = parseJsonLoose(settings.extraBody, {});
+  const n = Math.max(1, Number(settings.imageN) || 1);
   const url = hasReferences && settings.referenceServiceUrl
     ? settings.referenceServiceUrl
     : settings.serviceUrl;
   let body;
   let fetchBody;
   let bodyForLog;
+  let promptField = 'prompt';
+  let extraMultipartPrompt;
 
   if (mode === 'multipart-edit') {
-    const form = new FormData();
-    form.append('model', settings.model || 'gpt-image-2');
-    form.append('prompt', finalPrompt);
-    form.append('n', String(Math.max(1, Number(settings.imageN) || 1)));
-    if (settings.imageSize) form.append('size', settings.imageSize);
-    for (const [key, value] of Object.entries(extraBody)) {
-      if (value == null) continue;
-      form.append(key, typeof value === 'object' ? JSON.stringify(value) : String(value));
+    const extraFields = Object.entries(extraBody)
+      .filter(([, value]) => value != null)
+      .map(([key, value]) => [key, typeof value === 'object' ? JSON.stringify(value) : String(value)]);
+    if (!preview) {
+      const form = new FormData();
+      form.append('model', settings.model || 'gpt-image-2');
+      form.append('prompt', finalPrompt);
+      form.append('n', String(n));
+      if (settings.imageSize) form.append('size', settings.imageSize);
+      for (const [key, value] of extraFields) form.append(key, value);
+      // 多图使用数组字段，避免官方 API 将重复的 image 视为单值参数冲突。
+      const imageField = referenceContext.images.length > 1 ? 'image[]' : 'image';
+      referenceContext.images.forEach((image, index) => {
+        const blob = dataUrlToBlob(image.dataUrl);
+        const filename = referenceFileName(
+          image.fileName,
+          image.mimeType || blob.type,
+          `${image.characterName || 'reference'}-${index + 1}`,
+        );
+        form.append(imageField, blob, filename);
+      });
+      fetchBody = form;
     }
-    // 多图使用数组字段，避免官方 API 将重复的 image 视为单值参数冲突。
-    const imageField = referenceContext.images.length > 1 ? 'image[]' : 'image';
-    referenceContext.images.forEach((image, index) => {
-      const blob = dataUrlToBlob(image.dataUrl);
-      const filename = referenceFileName(
-        image.fileName,
-        image.mimeType || blob.type,
-        `${image.characterName || 'reference'}-${index + 1}`,
-      );
-      form.append(imageField, blob, filename);
-    });
-    fetchBody = form;
     bodyForLog = {
       model: settings.model,
       prompt: finalPrompt,
-      n: Math.max(1, Number(settings.imageN) || 1),
+      n,
       size: settings.imageSize,
       extraBody,
       images: referenceContext.images.map(image => ({
@@ -785,7 +816,9 @@ function buildImageRequest(prompt, matchedReferences = { characters: [], images:
       })),
     };
     body = bodyForLog;
+    extraMultipartPrompt = extraFields.find(([key]) => key === 'prompt')?.[1];
   } else if (mode === 'chat-multimodal') {
+    promptField = 'messages';
     const content = [
       { type: 'text', text: finalPrompt },
       ...referenceContext.images.map(image => ({
@@ -801,10 +834,10 @@ function buildImageRequest(prompt, matchedReferences = { characters: [], images:
       messages: [{ role: 'user', content }],
       ...extraBody,
     };
-    fetchBody = JSON.stringify(body);
     bodyForLog = body;
   } else {
     const isChatEndpoint = /\/chat\/completions(?:\?|$|\/)?/i.test(url);
+    if (isChatEndpoint) promptField = 'messages';
     const baseBody = isChatEndpoint
       ? {
           model: settings.model,
@@ -813,7 +846,7 @@ function buildImageRequest(prompt, matchedReferences = { characters: [], images:
       : {
           model: settings.model,
           prompt: finalPrompt,
-          n: Math.max(1, Number(settings.imageN) || 1),
+          n,
           size: settings.imageSize || '1024x1024',
         };
     body = { ...baseBody, ...extraBody };
@@ -822,11 +855,11 @@ function buildImageRequest(prompt, matchedReferences = { characters: [], images:
       body[referenceField] = singleReference ? values[0] : values;
       body.reference_characters = referenceContext.characters.map(character => character.name);
     }
-    fetchBody = JSON.stringify(body);
     bodyForLog = body;
   }
 
-  const headers = imageRequestHeaders(settings, mode);
+  if (!preview && mode !== 'multipart-edit') fetchBody = JSON.stringify(body);
+  const headers = preview ? undefined : imageRequestHeaders(settings, mode);
 
   return {
     url,
@@ -835,10 +868,18 @@ function buildImageRequest(prompt, matchedReferences = { characters: [], images:
     fetchBody,
     bodyForLog,
     finalPrompt,
+    promptField,
+    extraMultipartPrompt,
+    promptPreprocessor: processed.preset,
     normalized,
     mode,
     referenceContext,
   };
+}
+
+function previewImageRequestText(prompt, settings = state.settings) {
+  const references = resolveReferenceContext(prompt, settings);
+  return submittedImageRequestText(buildImageRequest(prompt, references, { settings, preview: true }));
 }
 
 async function fetchWithTimeout(url, options, timeoutMs) {
@@ -861,13 +902,13 @@ async function callImageApi(prompt, referenceContext = { characters: [], images:
   const retryStatuses = getRetryStatuses();
   const maxAttempts = Math.max(1, Number(state.settings.retryMaxAttempts) || 1);
   const retryDelayMs = Math.max(0, Number(state.settings.retryDelayMs) || 0);
-  let currentPrompt = prompt;
+  const timeoutMs = Number(state.settings.timeoutMs) || 600000;
   let lastError = null;
 
+  updateStep('request', 'running', '正在组装请求体');
+  const request = buildImageRequest(prompt, referenceContext);
+  updateStep('request', 'ok', `模式 ${request.mode}`);
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    updateStep('request', 'running', `正在组装请求体，第 ${attempt}/${maxAttempts} 次`);
-    const request = buildImageRequest(currentPrompt, referenceContext);
-    updateStep('request', 'ok', `模式 ${request.mode}`);
     addLog('info', '图片请求体已组装', {
       attempt,
       maxAttempts,
@@ -878,6 +919,7 @@ async function callImageApi(prompt, referenceContext = { characters: [], images:
       promptChanged: request.normalized.changed,
       replacementsApplied: request.normalized.replacementsApplied,
       truncated: request.normalized.truncated,
+      promptPreprocessor: request.promptPreprocessor,
       finalPrompt: request.finalPrompt,
       body: request.bodyForLog,
       headers: request.headers,
@@ -899,7 +941,7 @@ async function callImageApi(prompt, referenceContext = { characters: [], images:
           headers: request.headers,
           body: request.fetchBody,
         },
-        Number(state.settings.timeoutMs) || 600000,
+        timeoutMs,
       );
       responseText = await response.text();
       try {
@@ -1258,6 +1300,23 @@ async function updateMessageWithImage(messageId, cleanedMessage, imageUrls, canW
   updateStep('write', 'ok', `第 ${messageId} 楼已写入 ST 图片链接`);
 }
 
+function submittedImageRequestText(request) {
+  const { body, promptField = 'prompt' } = request;
+  if (promptField === 'messages') {
+    if (!Array.isArray(body.messages)) return '';
+    return body.messages.map(message => {
+      const content = message?.content;
+      if (typeof content === 'string') return content;
+      if (!Array.isArray(content)) return '';
+      return content.filter(part => part?.type === 'text').map(part => part.text).join('\n');
+    }).filter(Boolean).join('\n\n');
+  }
+  const prompt = body.prompt == null || typeof body.prompt === 'string'
+    ? body.prompt ?? ''
+    : JSON.stringify(body.prompt, null, 2);
+  return request.extraMultipartPrompt == null ? prompt : `${prompt}\n\n${request.extraMultipartPrompt}`;
+}
+
 async function processPromptToImage(prompt, options = {}) {
   if (state.currentRun || (state.activeAutoImage && state.activeAutoImage !== options.autoJob)) {
     throw new Error('Image Hub 正在生成图片，请等待当前任务完成');
@@ -1312,15 +1371,13 @@ async function processPromptToImage(prompt, options = {}) {
     updateStep('parse', 'ok', `找到 ${urls.length} 张图片`);
     updateStep('write', 'running', '正在保存图片与元数据到 ST');
     const records = [];
-    const submittedContent = result.request.body.prompt ?? result.request.body.messages?.[0]?.content ?? result.request.finalPrompt;
-    const submittedPrompt = Array.isArray(submittedContent)
-      ? submittedContent.filter(part => part.type === 'text').map(part => part.text).join('\n')
-      : submittedContent;
+    const submittedPrompt = submittedImageRequestText(result.request);
     for (const image of urls) {
       const record = await saveGeneratedImage(image.url, {
         source, startedAt, completedAt,
         generationMs: result.elapsedMs, elapsedBeforeSaveMs: Math.round(performance.now() - runStarted),
         attempts: result.attempt, prompt, submittedPrompt,
+        promptPreprocessor: result.request.promptPreprocessor ?? null,
         parameters: { model: result.request.body.model, size: result.request.body.size,
           n: result.request.body.n, mode: result.request.mode },
         references: submittedReferences.images.map(({ id, characterName, fileName, style }) => ({ id, characterName, fileName, style })),
@@ -1687,6 +1744,7 @@ function writeSettingsToUi() {
       el.value = value ?? '';
     }
   });
+  state.promptPreprocessorControls?.writeSettings();
 }
 
 function loadSettings() {
@@ -1744,20 +1802,30 @@ function readTestFloor() {
   return { messageId, message, usedDefault: raw === '' };
 }
 
-function readTestFloorPrompt() {
+function readTestFloorPrompt({ silent = false, extractionRegex } = {}) {
   const floor = readTestFloor();
-  const extracted = extractPicPrompts(floor.message.message || '');
+  const extracted = extractPicPrompts(floor.message.message || '', { extractionRegex, silent });
   const prompt = extracted.prompts[0];
   if (!prompt) throw new Error(`第 ${floor.messageId} 楼没有匹配到提示词`);
-  addLog('info', '已从聊天楼层提取提示词', {
-    messageId: floor.messageId,
-    usedDefaultFloor: floor.usedDefault,
-    role: floor.message.role,
-    name: floor.message.name || '',
-    promptCount: extracted.prompts.length,
-    prompt,
-  });
+  if (!silent) {
+    addLog('info', '已从聊天楼层提取提示词', {
+      messageId: floor.messageId,
+      usedDefaultFloor: floor.usedDefault,
+      role: floor.message.role,
+      name: floor.message.name || '',
+      promptCount: extracted.prompts.length,
+      prompt,
+    });
+  }
   return { messageId: floor.messageId, prompt };
+}
+
+function setTestPrompt(value) {
+  const input = q('#oair_test_prompt');
+  if (!input) return;
+  input.value = value;
+  renderReferenceMatchPreview();
+  state.promptPreprocessorControls?.renderPreview();
 }
 
 function logTestFailure(error) {
@@ -1773,8 +1841,7 @@ async function runImageTest() {
     try {
       const extracted = readTestFloorPrompt();
       prompt = extracted.prompt;
-      if (input) input.value = prompt;
-      renderReferenceMatchPreview();
+      setTestPrompt(prompt);
       setStatus(`提示词为空，已从第 ${extracted.messageId} 楼提取`, 'ok');
     } catch (error) {
       logTestFailure(error);
@@ -1792,8 +1859,7 @@ function runExtractPromptFromMessage() {
   if (!saveSettings()) return;
   try {
     const extracted = readTestFloorPrompt();
-    const input = q('#oair_test_prompt');
-    if (input) input.value = extracted.prompt;
+    setTestPrompt(extracted.prompt);
     setStatus(`已从第 ${extracted.messageId} 楼提取提示词`, 'ok');
   } catch (error) {
     logTestFailure(error);
@@ -2072,8 +2138,7 @@ async function runContextPromptOnly() {
       sourceMessage: String(floor.message.message || '').replace(/<pic[^>]*>/g, '').trim(),
       historyEndId: floor.messageId,
     });
-    const input = q('#oair_test_prompt');
-    if (input) input.value = prompt;
+    setTestPrompt(prompt);
   } catch {
     // Already logged by generatePromptByScriptContext.
   }
@@ -3073,6 +3138,7 @@ function switchPanelTab(tabName) {
   if (!generatedGallery) generatedGallery = createGallery(state.panel, { openLightbox: openImageLightbox, setStatus });
   state.panel.dataset.oairTab = tabName;
   if (tabName === 'gallery') generatedGallery.load().catch(error => setStatus(error.message, 'error'));
+  if (tabName === 'main') state.promptPreprocessorControls?.renderPreview();
   qa('[data-oair-tab]').forEach(button => {
     const active = button.dataset.oairTab === state.activeTab;
     button.classList.toggle('active', active);
@@ -3091,7 +3157,10 @@ function setPanelVisible(visible) {
   if (!state.panel) return;
   if (!visible) flushPromptProfiles();
   state.panel.hidden = !visible;
-  if (visible) syncPanelLayout();
+  if (visible) {
+    syncPanelLayout();
+    state.promptPreprocessorControls?.renderPreview();
+  }
 }
 
 const PANEL_MIN_WIDTH = 320;
@@ -3441,6 +3510,22 @@ function makeUi() {
     setStatus,
   });
   state.disposers.push(() => state.generationConfigControls.dispose());
+  state.promptPreprocessorControls = createPromptPreprocessorControls(panel, {
+    getSettings: () => state.settings,
+    saveSelection: selection => {
+      const next = { ...state.settings, ...selection };
+      tavern.saveSettings(next);
+      state.settings = next;
+    },
+    previewRequest: text => {
+      const settings = readPanelSettings();
+      const prompt = text || readTestFloorPrompt({ silent: true, extractionRegex: settings.extractionRegex }).prompt;
+      return previewImageRequestText(prompt, settings);
+    },
+    createId: () => newId('preprocessor'),
+    setStatus,
+  });
+  state.disposers.push(() => state.promptPreprocessorControls.dispose());
   renderPromptProfileEditor();
   writeSettingsToUi();
   resetSteps();
@@ -3494,15 +3579,13 @@ function makeUi() {
   bindDom('#oair_btn_extract_prompt', 'click', () => runWithButtonBusy('#oair_btn_extract_prompt', '提取中...', runExtractPromptFromMessage));
   const clearTestInputs = () => {
     q('#oair_test_message').value = '';
-    q('#oair_test_prompt').value = '';
-    renderReferenceMatchPreview();
+    setTestPrompt('');
   };
   bindDom('#oair_btn_clear_test', 'click', clearTestInputs);
   bindDom('#oair_btn_paste_test', 'click', () => runWithButtonBusy('#oair_btn_paste_test', '读取中...', async () => {
     clearTestInputs();
     try {
-      q('#oair_test_prompt').value = await navigator.clipboard.readText();
-      renderReferenceMatchPreview();
+      setTestPrompt(await navigator.clipboard.readText());
     } catch (error) {
       setStatus(`读取剪贴板失败：${error.message}`, 'error');
     }
@@ -3545,6 +3628,15 @@ export async function init() {
   const tavernEvents = context.eventTypes;
   bindEvent(tavernEvents.GENERATION_AFTER_COMMANDS, onGenerationAfterCommands);
   bindEvent(tavernEvents.MESSAGE_RECEIVED, onMessageReceived);
+  const refreshFloorPreview = () => {
+    if (!state.panel.hidden && state.activeTab === 'main' && !q('#oair_test_prompt').value.trim()) {
+      state.promptPreprocessorControls.renderPreview();
+    }
+  };
+  for (const event of [tavernEvents.MESSAGE_RECEIVED, tavernEvents.MESSAGE_EDITED, tavernEvents.MESSAGE_UPDATED,
+    tavernEvents.MESSAGE_SWIPED, tavernEvents.MESSAGE_DELETED, tavernEvents.CHAT_CHANGED]) {
+    if (event) bindEvent(event, refreshFloorPreview);
+  }
   const clearInjection = () => tavern.uninjectPrompts([INJECT_ID]);
   bindEvent(tavernEvents.GENERATION_ENDED, clearInjection);
   bindEvent(tavernEvents.GENERATION_STOPPED, clearInjection);

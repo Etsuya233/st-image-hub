@@ -9,6 +9,7 @@ export const GENERATION_FIELDS = {
   imageSafetyPrefix: '图片安全前缀', imageSize: '图片尺寸', imageN: '图片数量',
   retryMaxAttempts: '最大请求次数', retryDelayMs: '重试间隔', retryStatuses: '重试状态码',
   promptTemplate: '生图模板', responseImageRegex: '图片响应正则', extraBody: '额外请求体',
+  promptPreprocessorPresets: 'Prompt 前处理模板', activePromptPreprocessorId: '当前前处理模板',
   referenceEnabled: '启用参考图', referenceDefaultStyle: '默认参考图风格',
   referenceRequestMode: '图生图请求格式',
   referenceServiceUrl: '图生图地址', referenceJsonField: '参考图字段名',
@@ -66,6 +67,18 @@ export function validateGenerationConfig(config) {
     if (!Object.hasOwn(GENERATION_FIELDS, key)) throw new Error(`不支持的配置字段：${key}`);
     const label = GENERATION_FIELDS[key];
     if (key === 'headers') { validateImageHeaders(value); continue; }
+    if (key === 'promptPreprocessorPresets') {
+      if (!Array.isArray(value)) throw new Error('Prompt 前处理模板必须是数组');
+      const ids = new Set();
+      for (const preset of value) {
+        if (!preset || !['id', 'name', 'template'].every(field => typeof preset[field] === 'string' && preset[field].trim())) {
+          throw new Error('每个 Prompt 前处理模板都必须包含非空的 ID、名称和正文');
+        }
+        if (ids.has(preset.id)) throw new Error('Prompt 前处理模板 ID 重复');
+        ids.add(preset.id);
+      }
+      continue;
+    }
     if (typeof value !== typeof defaultSettings[key]) throw new Error(`${label}的类型无效`);
     if (NUMBER_LIMITS[key]) {
       const [min, max] = NUMBER_LIMITS[key];
@@ -113,6 +126,9 @@ export function readGenerationConfig(text) {
 export function settingsWithGenerationConfig(settings, config) {
   validateGenerationConfig(config);
   const next = { ...settings, ...structuredClone(config) };
+  if (next.activePromptPreprocessorId && !next.promptPreprocessorPresets?.some(preset => preset.id === next.activePromptPreprocessorId)) {
+    throw new Error('找不到当前选中的 Prompt 前处理模板');
+  }
   // auto 会随地址切换到 multipart；在应用配置前就阻止无效的上传请求头组合。
   const multipart = next.referenceRequestMode === 'multipart-edit'
     || (next.referenceRequestMode === 'auto'

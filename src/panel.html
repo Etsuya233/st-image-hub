@@ -110,6 +110,34 @@
       <label>发送给图片后端的模板</label>
       <textarea data-oair-setting="promptTemplate" rows="3" placeholder="在需要插入提取内容的位置使用 {{prompt}}。"></textarea>
     </div>
+    <div id="oair_preprocessor" class="oair-profile-editor">
+      <label class="oair-field" for="oair_preprocessor_active">
+        <span>Prompt 前处理</span>
+        <select id="oair_preprocessor_active"></select>
+      </label>
+      <div class="oair-help">选中的模板会在生图前自动应用。选择「原样」可跳过这一步。</div>
+      <div class="oair-btn-row">
+        <button id="oair_preprocessor_new" class="oair-btn secondary" type="button">新建模板</button>
+        <button id="oair_preprocessor_edit" class="oair-btn secondary" type="button" aria-controls="oair_preprocessor_editor" aria-expanded="false">编辑当前模板</button>
+      </div>
+      <div id="oair_preprocessor_editor" class="oair-profile-editor" hidden>
+        <label class="oair-field" for="oair_preprocessor_name">
+          <span>模板名称</span>
+          <input id="oair_preprocessor_name" type="text">
+        </label>
+        <label class="oair-field" for="oair_preprocessor_template">
+          <span>模板内容</span>
+          <textarea id="oair_preprocessor_template" rows="4" aria-describedby="oair_preprocessor_hint" spellcheck="false"></textarea>
+        </label>
+        <div id="oair_preprocessor_hint" class="oair-help">用 <code>{{prompt}}</code> 指定原始描述的位置，例如 <code>水彩插画，{{prompt}}</code>。省略占位符时，原始描述会追加到模板末尾。</div>
+        <div class="oair-btn-row">
+          <button id="oair_preprocessor_save" class="oair-btn" type="button">保存模板</button>
+          <button id="oair_preprocessor_cancel" class="oair-btn secondary" type="button">取消</button>
+          <button id="oair_preprocessor_delete" class="oair-btn danger" type="button">删除模板</button>
+        </div>
+        <div id="oair_preprocessor_error" class="oair-help" role="alert" hidden></div>
+      </div>
+    </div>
     <div class="oair-field">
       <label>额外请求体 JSON（可选）</label>
       <textarea data-oair-setting="extraBody" rows="3" placeholder='{"size":"1024x1024"}'></textarea>
@@ -122,7 +150,7 @@
       <input id="oair_config_file" type="file" accept="application/json,.json" hidden>
     </div>
     <label class="oair-check"><input id="oair_config_secrets" type="checkbox" checked>导出时包含密钥和请求头</label>
-    <div class="oair-help">勾选时文件包含明文 API 密钥和全部自定义请求头。取消勾选后省略这两项，导入时保留设备上已有的值。配置包含生图和图生图参数，不含提示词整理 API、预设和参考图库。</div>
+    <div class="oair-help">勾选时文件包含明文 API 密钥和全部自定义请求头。取消勾选后省略这两项，导入时保留设备上已有的值。配置包含生图和图生图参数及 Prompt 前处理模板，不含提示词整理 API、整理预设和参考图库。</div>
     <div id="oair_config_preview" hidden>
       <div id="oair_config_summary" class="oair-help" role="status" aria-live="polite"></div>
       <div class="oair-btn-row">
@@ -246,9 +274,14 @@
       <input id="oair_test_message" type="number" min="0" step="1" placeholder="楼层号从 0 开始">
     </div>
     <div class="oair-field">
-      <label>要发送给后端的提示词</label>
-      <textarea id="oair_test_prompt" rows="3" placeholder="要发送给图片后端的提示词..."></textarea>
+      <label for="oair_test_prompt">生图描述</label>
+      <textarea id="oair_test_prompt" rows="3" placeholder="输入生图描述，或从聊天楼层提取提示词。"></textarea>
     </div>
+    <details id="oair_test_request_preview" class="oair-request-preview">
+      <summary>预览发送给图片后端的文本</summary>
+      <div id="oair_test_request_hint" class="oair-help"></div>
+      <pre id="oair_test_request_text" tabindex="0" aria-label="发送文本" hidden></pre>
+    </details>
     <div class="oair-btn-row">
       <button id="oair_btn_save" class="oair-btn" type="button">保存设置</button>
       <button id="oair_btn_test" class="oair-btn" type="button">运行生图测试</button>
