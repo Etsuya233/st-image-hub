@@ -6,6 +6,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const pipeline = source.slice(source.indexOf('function imageMarkdown'), source.indexOf('async function onGenerationAfterCommands'));
 const queue = source.slice(source.indexOf('function autoImageSourceIsCurrent'), source.indexOf('function readPanelSettings'));
+const metadata = source.slice(source.indexOf('function referenceImageMetadata('), source.indexOf('function fillPromptTemplate('));
 
 function fixture({ matchedImages = [] } = {}) {
   const timers = new Map();
@@ -61,7 +62,7 @@ function fixture({ matchedImages = [] } = {}) {
       return options.canContinue() ? message.message : null;
     },
   });
-  vm.runInContext(pipeline + queue, context);
+  vm.runInContext(metadata + pipeline + queue, context);
   async function tick() {
     const current = [...timers.values()];
     timers.clear();

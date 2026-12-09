@@ -134,7 +134,7 @@ test('multipart 由浏览器生成 Content-Type，显式和自动图生图模式
 
 // 在实际请求组装入口验证配置确实进入 JSON / multipart 请求，避免只测试独立辅助函数。
 const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-const requestCode = source.slice(source.indexOf('function fillPromptTemplate('), source.indexOf('async function fetchWithTimeout('));
+const requestCode = source.slice(source.indexOf('function referenceImageMetadata('), source.indexOf('async function fetchWithTimeout('));
 test('设置与请求日志隐藏全部自定义头，任意名称的凭据均不会写入日志', () => {
   const logging = source.slice(source.indexOf('function maskSecret('), source.indexOf('function safeStringify('));
   const context = vm.createContext({ clip: value => value });

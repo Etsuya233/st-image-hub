@@ -16,7 +16,7 @@
   <div class="oair-tabs" role="tablist" aria-label="Image Hub 功能页面">
     <button class="oair-tab active" data-oair-tab="main" role="tab" aria-selected="true" type="button">生图与设置</button>
     <button class="oair-tab" data-oair-tab="gallery" role="tab" aria-selected="false" type="button">生成图库</button>
-    <button class="oair-tab" data-oair-tab="references" role="tab" aria-selected="false" type="button">角色参考图库</button>
+    <button class="oair-tab" data-oair-tab="references" role="tab" aria-selected="false" type="button">参考图</button>
   </div>
   </div>
 
@@ -328,11 +328,11 @@
   <div data-oair-tab-pane="references" hidden>
     <div class="oair-section" data-oair-section="reference-settings">
       <div class="oair-section-title">图生图参考调用</div>
-      <label class="oair-check"><input data-oair-setting="referenceEnabled" type="checkbox">检测提示词中的角色名并自动附加参考图</label>
+      <label class="oair-check"><input data-oair-setting="referenceEnabled" type="checkbox">匹配生图描述中的角色名和触发词，自动附加参考图</label>
       <label class="oair-check"><input data-oair-setting="referenceCaseSensitive" type="checkbox">角色名匹配区分大小写</label>
       <div class="oair-field">
-        <label for="oair_reference_default_style">默认参考图风格</label>
-        <input id="oair_reference_default_style" data-oair-setting="referenceDefaultStyle" type="text" placeholder="留空使用默认组">
+        <label for="oair_reference_default_style">全局角色预设</label>
+        <input id="oair_reference_default_style" data-oair-setting="referenceDefaultStyle" type="text" placeholder="留空使用默认预设">
       </div>
       <div class="oair-grid-2">
         <div class="oair-field">
@@ -382,14 +382,14 @@
         <input data-oair-setting="referenceMaxDimension" type="number" min="512" max="4096" step="128">
       </div>
       <div class="oair-field">
-        <label>图生图专用提示词模板</label>
+        <label>含角色参考图时的提示词模板</label>
         <textarea data-oair-setting="referencePromptTemplate" rows="8" placeholder="支持 {{prompt}}、{{characters}}、{{reference_count}}、{{reference_notes}}。"></textarea>
       </div>
       <div class="oair-btn-row">
         <button id="oair_btn_save_reference_settings" class="oair-btn" type="button">保存图生图设置</button>
         <button id="oair_btn_reset_reference_prompt" class="oair-btn secondary" type="button">恢复图生图模板</button>
       </div>
-      <div class="oair-help">自动模式会根据图生图专用地址判断：/images/edits 使用 multipart，/chat/completions 使用多模态，其余使用可配置的 JSON 字段。没有命中角色时仍按原文生图方式请求。</div>
+      <div class="oair-help">自动模式会根据图生图专用地址判断：/images/edits 使用 multipart，/chat/completions 使用多模态，其余使用可配置的 JSON 字段。没有匹配到参考图时使用文生图。</div>
     </div>
 
     <div class="oair-section" data-oair-section="reference-create">
@@ -406,9 +406,6 @@
       </div>
       <div class="oair-btn-row">
         <button id="oair_btn_add_reference_character" class="oair-btn" type="button">新建角色</button>
-        <button id="oair_btn_import_reference_library" class="oair-btn secondary" type="button">导入图库</button>
-        <button id="oair_btn_export_reference_library" class="oair-btn secondary" type="button">导出全部</button>
-        <input id="oair_reference_import_file" type="file" accept="application/json,.json" hidden>
       </div>
     </div>
 
@@ -420,6 +417,39 @@
     <div class="oair-section" data-oair-section="reference-library">
       <div class="oair-section-title">角色参考区 <span class="oair-badge" id="oair_reference_character_count">0</span></div>
       <div id="oair_reference_character_list" class="oair-reference-list"></div>
+    </div>
+    <div class="oair-section" data-oair-section="style-references">
+      <div class="oair-section-title">风格参考</div>
+      <div class="oair-help">生图描述命中任一触发词时，会附上一张风格图。命中多条规则时，优先用触发词更长的一条。</div>
+      <details class="oair-request-preview" id="oair_style_reference_create">
+        <summary>新增风格参考</summary>
+        <div id="oair_style_reference_new"></div>
+      </details>
+      <div id="oair_style_reference_list" class="oair-reference-list"></div>
+      <template id="oair_style_reference_editor">
+        <form class="oair-reference-card">
+          <fieldset class="oair-style-reference-fields">
+            <div class="oair-grid-2">
+              <label class="oair-field">风格名称<input name="name" placeholder="例如：像素风格" required></label>
+              <label class="oair-field">触发词（逗号分隔）<input name="keywords" placeholder="例如：像素风格, pixel art" required></label>
+            </div>
+            <label class="oair-field"><span data-style-reference-file-label>风格图片</span><input type="file" name="image" accept="image/*"></label>
+            <label class="oair-check"><input type="checkbox" name="enabled" checked>启用匹配</label>
+            <div class="oair-btn-row">
+              <button class="oair-btn" type="submit">保存风格参考</button>
+              <button class="oair-btn danger" data-style-reference-remove type="button" hidden>删除风格参考</button>
+            </div>
+          </fieldset>
+        </form>
+      </template>
+    </div>
+    <div class="oair-section" data-oair-section="reference-backup">
+      <div class="oair-section-title">参考图库备份</div>
+      <div class="oair-btn-row">
+        <button id="oair_btn_import_reference_library" class="oair-btn secondary" type="button">导入图库</button>
+        <button id="oair_btn_export_reference_library" class="oair-btn secondary" type="button">导出全部</button>
+        <input id="oair_reference_import_file" type="file" accept="application/json,.json" hidden>
+      </div>
     </div>
   </div>
 </div>

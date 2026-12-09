@@ -183,7 +183,8 @@ export function createGallery(root, { openLightbox, setStatus }) {
                 ['请求次数', record.attempts == null ? '未记录' : String(record.attempts)],
                 ['模型 / 尺寸', `${record.parameters?.model ?? '未记录'} / ${record.parameters?.size ?? '未记录'}`],
                 ['Prompt 前处理', record.promptPreprocessor?.name ?? (record.promptPreprocessor === null ? '原样' : '未记录')],
-                ['参考图', references.length ? references.map(({ characterName, fileName, style }) => {
+                ['参考图', references.length ? references.map(({ characterName, fileName, style, kind, styleName, matchedTerm }) => {
+                    if (kind === 'style') return `风格参考 · ${styleName}（命中“${matchedTerm}”）：${fileName}`;
                     const label = typeof style === 'string' ? ` · ${style || '默认（留空）'}` : '';
                     return `${characterName}${label}：${fileName}`;
                 }).join('、') : '未使用'],

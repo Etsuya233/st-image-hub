@@ -406,6 +406,11 @@ function referenceStyleLabel(style) {
   return style || '默认（留空）';
 }
 
+function splitReferenceTerms(value) {
+  const terms = Array.isArray(value) ? value : String(value ?? '').split(/[,，\n]/);
+  return [...new Set(terms.map(term => String(term).trim()).filter(Boolean))];
+}
+
 function normalizeReferenceCharacter(character = {}) {
   return {
     id: String(character.id || newId('character')),
@@ -534,7 +539,7 @@ async function refreshReferenceImages({ render = true } = {}) {
   try {
     const records = await listReferenceImageRecords();
     state.referenceImages = new Map(records.map(item => [item.id, item]));
-    if (render) renderReferenceCharacters();
+    if (render) renderReferenceLibrary();
     renderReferenceMatchPreview();
     return records;
   } catch (error) {
@@ -633,15 +638,13 @@ function referenceCharacterLimit(settings = state.settings) {
   return Math.max(1, Math.trunc(Number(settings.referenceMaxCharacters)) || 1);
 }
 
-function matchReferenceCharacters(prompt, limit, settings = state.settings) {
-  if (!settings.referenceEnabled) return [];
-  const caseSensitive = Boolean(settings.referenceCaseSensitive);
+function createReferenceTermMatcher(prompt, caseSensitive = false) {
   const normalize = value => {
     const text = String(value || '').normalize?.('NFKC') || String(value || '');
     return caseSensitive ? text : text.toLocaleLowerCase();
   };
   const source = normalize(prompt);
-  const includesTerm = termValue => {
+  return termValue => {
     const term = normalize(termValue);
     if (!term) return false;
     if (/^[a-z0-9][a-z0-9 _.'-]*$/i.test(term)) {
@@ -650,6 +653,11 @@ function matchReferenceCharacters(prompt, limit, settings = state.settings) {
     }
     return source.includes(term);
   };
+}
+
+function matchReferenceCharacters(prompt, limit, settings = state.settings) {
+  if (!settings.referenceEnabled) return [];
+  const includesTerm = createReferenceTermMatcher(prompt, settings.referenceCaseSensitive);
   const matches = [];
   for (const character of normalizeReferenceCharacters(settings.referenceCharacters)) {
     if (!character.enabled) continue;
@@ -663,6 +671,22 @@ function matchReferenceCharacters(prompt, limit, settings = state.settings) {
   return matches
     .sort((a, b) => b.matchedTerm.length - a.matchedTerm.length || a.character.createdAt - b.character.createdAt)
     .slice(0, limit ?? referenceCharacterLimit(settings));
+}
+
+function findStyleReference(prompt) {
+  const includesTerm = createReferenceTermMatcher(prompt);
+  let selected = null;
+  for (const image of state.referenceImages.values()) {
+    if (image.kind !== 'style' || !image.enabled) continue;
+    for (const term of image.keywords) {
+      if (!includesTerm(term)) continue;
+      if (!selected || term.length > selected.matchedTerm.length ||
+          (term.length === selected.matchedTerm.length && image.createdAt < selected.createdAt)) {
+        selected = { ...image, matchedTerm: term };
+      }
+    }
+  }
+  return selected;
 }
 
 function resolveReferenceContext(prompt, settings = state.settings) {
@@ -684,7 +708,17 @@ function resolveReferenceContext(prompt, settings = state.settings) {
     characters.push(match);
     selected.forEach(image => images.push({ ...image, style, characterName: character.name }));
   }
+  const styleReference = settings.referenceEnabled ? findStyleReference(prompt) : null;
+  if (styleReference) images.push(styleReference);
   return { matches, characters, images };
+}
+
+function referenceImageMetadata(image) {
+  const { id, fileName } = image;
+  if (image.kind === 'style') {
+    return { id, fileName, kind: 'style', styleName: image.name, matchedTerm: image.matchedTerm };
+  }
+  return { id, fileName, characterName: image.characterName, style: image.style };
 }
 
 function fillPromptTemplate(template, prompt, referenceContext) {
@@ -700,14 +734,22 @@ function fillPromptTemplate(template, prompt, referenceContext) {
     '{{reference_count}}': String(referenceContext.images.length),
     '{{reference_notes}}': notes,
   };
-  let result = String(template || '').replace(
+  const hasCharacters = referenceContext.characters.length > 0;
+  let result = hasCharacters ? String(template || '').replace(
     /\{\{(?:prompt|characters|character_names|reference_count|reference_notes)\}\}/g,
     token => replacements[token],
-  );
+  ) : prompt;
   if (!result.includes(prompt)) result = `${result}\n\n${prompt}`;
-  const orderedReferences = referenceContext.images.map((image, index) => `图${index + 1}：${image.characterName}`);
+  const orderedReferences = referenceContext.images.map((image, index) => {
+    const use = image.kind === 'style'
+      ? `风格参考（${image.name}），只参考画法、色彩和质感。人物、物件和构图以本次生图描述为准。`
+      : image.characterName;
+    return `图${index + 1}：${use}`;
+  });
   return [
-    '参考图按上传顺序编号。请按下列对应关系保留每个角色各自的脸、发型和服装特征。',
+    hasCharacters
+      ? '参考图按上传顺序编号。请按下列对应关系保留每个角色各自的脸、发型和服装特征。'
+      : '参考图按上传顺序编号。请按各图标注的用途生成图片。',
     ...orderedReferences,
     '',
     result.trim(),
@@ -752,7 +794,7 @@ function buildImageRequest(
   const hasReferences = Boolean(matchedReferences.images.length);
   const mode = resolveReferenceRequestMode(hasReferences, settings);
   const referenceField = String(settings.referenceJsonField || 'images').trim() || 'images';
-  const singleReference = mode === 'json-reference' && /^(image|reference_image)$/i.test(referenceField);
+  const singleReference = hasReferences && mode === 'json-reference' && /^(image|reference_image)$/i.test(referenceField);
   const referenceContext = singleReference
     ? {
       characters: matchedReferences.characters.filter(character => character.id === matchedReferences.images[0].characterId),
@@ -804,9 +846,7 @@ function buildImageRequest(
       size: settings.imageSize,
       extraBody,
       images: referenceContext.images.map(image => ({
-        id: image.id,
-        characterName: image.characterName,
-        fileName: image.fileName,
+        ...referenceImageMetadata(image),
         mimeType: image.mimeType,
         size: image.size,
         width: image.width,
@@ -851,7 +891,9 @@ function buildImageRequest(
     if (hasReferences) {
       const values = referenceContext.images.map(image => image.dataUrl);
       body[referenceField] = singleReference ? values[0] : values;
-      body.reference_characters = referenceContext.characters.map(character => character.name);
+      if (referenceContext.characters.length) {
+        body.reference_characters = referenceContext.characters.map(character => character.name);
+      }
     }
     bodyForLog = body;
   }
@@ -871,7 +913,9 @@ function buildImageRequest(
     promptPreprocessor: processed.preset,
     normalized,
     mode,
-    referenceContext,
+    referenceContext: mode === 'chat-multimodal' && Object.hasOwn(extraBody, 'messages')
+      ? { characters: [], images: [] }
+      : referenceContext,
   };
 }
 
@@ -1335,10 +1379,10 @@ async function processPromptToImage(prompt, options = {}) {
 
     const referenceContext = resolveReferenceContext(prompt);
     const referenceDetail = referenceContext.images.length
-      ? `匹配 ${referenceContext.characters.map(item => item.name).join('、')}，选出 ${referenceContext.images.length} 张参考图`
-      : '未匹配到可用角色参考图，使用文生图';
+      ? `选出 ${referenceContext.images.length} 张参考图`
+      : '未匹配到可用参考图，使用文生图';
     updateStep('prompt', 'ok', `${clip(prompt, 120)}；${referenceDetail}`);
-    addLog('info', '角色参考图匹配完成', {
+    addLog('info', '参考图匹配完成', {
       enabled: state.settings.referenceEnabled,
       prompt,
       characters: referenceContext.matches.map(item => ({
@@ -1348,13 +1392,7 @@ async function processPromptToImage(prompt, options = {}) {
         style: item.style,
         imageCount: item.imageCount,
       })),
-      images: referenceContext.images.map(item => ({
-        id: item.id,
-        characterName: item.characterName,
-        fileName: item.fileName,
-        mimeType: item.mimeType,
-        size: item.size,
-      })),
+      images: referenceContext.images.map(referenceImageMetadata),
     });
     const result = await callImageApi(prompt.trim(), referenceContext);
     const submittedReferences = result.request.referenceContext;
@@ -1378,7 +1416,7 @@ async function processPromptToImage(prompt, options = {}) {
         promptPreprocessor: result.request.promptPreprocessor ?? null,
         parameters: { model: result.request.body.model, size: result.request.body.size,
           n: result.request.body.n, mode: result.request.mode },
-        references: submittedReferences.images.map(({ id, characterName, fileName, style }) => ({ id, characterName, fileName, style })),
+        references: submittedReferences.images.map(referenceImageMetadata),
       });
       records.push(record);
       generatedGallery?.add(record);
@@ -2188,7 +2226,7 @@ function createReferenceCharacter() {
   persistReferenceSettings();
   if (nameInput) nameInput.value = '';
   if (aliasInput) aliasInput.value = '';
-  renderReferenceCharacters();
+  renderReferenceLibrary();
   setStatus(`已新建角色参考区：${name}`, 'ok');
   addLog('info', '已新建角色参考区', { character });
 }
@@ -2227,6 +2265,29 @@ async function handleReferenceFiles(characterId, files, styleText) {
   addLog('info', '角色参考图导入完成', { character: character.name, imported, total: selected.length });
 }
 
+async function saveStyleReference(existing, { name, keywords, enabled, file }) {
+  if (!name) throw new Error('请填写风格名称');
+  if (!keywords.length) throw new Error('请至少填写一个触发词');
+  if (!existing && !file) throw new Error('请选择一张风格参考图');
+  const image = file ? await prepareReferenceFile(file) : state.referenceImages.get(existing.id);
+  if (existing && !state.referenceImages.has(existing.id)) throw new Error('风格参考已删除');
+  const record = {
+    ...image,
+    id: existing?.id ?? newId('style'),
+    kind: 'style',
+    name,
+    keywords,
+    enabled,
+    fileName: file ? referenceFileName(file.name, image.mimeType) : image.fileName,
+    createdAt: existing?.createdAt ?? Date.now(),
+  };
+  await putReferenceImageRecord(record);
+  state.referenceImages.set(record.id, record);
+  renderReferenceLibrary();
+  renderReferenceMatchPreview();
+  setStatus('风格参考已保存', 'ok');
+}
+
 async function updateReferenceImageStyle(imageId, styleText) {
   const style = normalizeReferenceStyle(styleText);
   const record = await referenceDbRequest('readwrite', store => {
@@ -2238,9 +2299,9 @@ async function updateReferenceImageStyle(imageId, styleText) {
   });
   if (!record) throw new Error('参考图已删除');
   if (state.referenceImages.has(imageId)) state.referenceImages.set(imageId, { ...record, style });
-  renderReferenceCharacters();
+  renderReferenceLibrary();
   renderReferenceMatchPreview();
-  setStatus('参考图风格已保存', 'ok');
+  setStatus('角色预设已保存', 'ok');
 }
 
 async function removeReferenceImage(imageId) {
@@ -2248,7 +2309,7 @@ async function removeReferenceImage(imageId) {
   if (!record) return;
   await deleteReferenceImageRecord(imageId);
   state.referenceImages.delete(imageId);
-  renderReferenceCharacters();
+  renderReferenceLibrary();
   renderReferenceMatchPreview();
   setStatus('参考图已删除', 'ok');
   addLog('info', '参考图已删除', { imageId, characterId: record.characterId, fileName: record.fileName });
@@ -2288,25 +2349,33 @@ function buildReferenceExport(characterIds = null) {
   const images = [...state.referenceImages.values()]
     .filter(item => characterSet.has(item.characterId))
     .map(({ thumbnailDataUrl, ...item }) => ({ ...item, style: normalizeReferenceStyle(item.style) }));
-  return {
+  const payload = {
     type: 'oair-image2-character-reference-library',
     version: 1,
     exportedAt: new Date().toISOString(),
     characters,
     images,
   };
+  if (!allowed) {
+    payload.styleReferences = [...state.referenceImages.values()]
+      .filter(item => item.kind === 'style')
+      .map(({ thumbnailDataUrl, ...item }) => item);
+  }
+  return payload;
 }
 
 function exportReferenceLibrary(characterId = null) {
   const payload = buildReferenceExport(characterId ? [characterId] : null);
   const label = characterId
     ? payload.characters[0]?.name?.replace(/[\\/:*?"<>|]/g, '_') || 'character'
-    : 'all-characters';
+    : 'all';
   downloadTextFile(`st-image-hub-reference-${label}.json`, JSON.stringify(payload, null, 2));
-  setStatus(`已导出 ${payload.characters.length} 个角色、${payload.images.length} 张参考图`, 'ok');
+  const styles = payload.styleReferences?.length;
+  setStatus(`已导出 ${payload.characters.length} 个角色、${payload.images.length} 张角色图${styles ? `、${styles} 条风格参考` : ''}`, 'ok');
   addLog('info', '参考图库已导出', {
     characters: payload.characters.map(item => item.name),
     imageCount: payload.images.length,
+    styleCount: styles || 0,
   });
 }
 
@@ -2320,7 +2389,7 @@ async function importReferenceLibrary(file) {
     throw new Error(`导入文件不是有效 JSON：${error.message}`);
   }
   if (payload?.type !== 'oair-image2-character-reference-library' || !Array.isArray(payload.characters)) {
-    throw new Error('不是 Image Hub 角色参考图库导出文件');
+    throw new Error('不是 Image Hub 参考图库导出文件');
   }
 
   const currentCharacters = getReferenceCharacters();
@@ -2343,35 +2412,55 @@ async function importReferenceLibrary(file) {
     importedCharacters.push(character);
   }
 
-  let imageCount = 0;
-  for (const source of Array.isArray(payload.images) ? payload.images : []) {
-    const characterId = idMap.get(String(source.characterId || ''));
-    if (!characterId || !/^data:image\/[^;]+;base64,/i.test(source.dataUrl)) continue;
-    const maxBytes = Math.max(1, Number(state.settings.referenceMaxImageMB) || 8) * 1024 * 1024;
-    if (String(source.dataUrl).length > maxBytes * 1.5) continue;
-    const record = {
-      id: state.referenceImages.has(source.id) ? newId('image') : String(source.id || newId('image')),
-      characterId,
-      style: normalizeReferenceStyle(source.style),
+  const maxBytes = Math.max(1, Number(state.settings.referenceMaxImageMB) || 8) * 1024 * 1024;
+  const usedImageIds = new Set(state.referenceImages.keys());
+  const records = [];
+  const readImage = source => {
+    if (typeof source?.dataUrl !== 'string' || !/^data:image\/[^;]+;base64,/i.test(source.dataUrl)
+        || source.dataUrl.length > maxBytes * 1.5) return null;
+    const requestedId = String(source.id || '');
+    const id = requestedId && !usedImageIds.has(requestedId) ? requestedId : newId('image');
+    usedImageIds.add(id);
+    return {
+      id,
       fileName: String(source.fileName || 'imported-reference.png'),
       mimeType: String(source.mimeType || 'image/png'),
       size: Number(source.size) || 0,
       width: Number(source.width) || 0,
       height: Number(source.height) || 0,
-      dataUrl: String(source.dataUrl),
-      createdAt: Number(source.createdAt) || Date.now() + imageCount,
+      dataUrl: source.dataUrl,
+      createdAt: Number(source.createdAt) || Date.now() + records.length,
     };
-    await putReferenceImageRecord(record);
-    imageCount += 1;
+  };
+  for (const source of Array.isArray(payload.images) ? payload.images : []) {
+    const characterId = idMap.get(String(source?.characterId || ''));
+    if (!characterId) continue;
+    const image = readImage(source);
+    if (image) records.push({ ...image, characterId, style: normalizeReferenceStyle(source.style) });
+  }
+  const imageCount = records.length;
+  for (const source of Array.isArray(payload.styleReferences) ? payload.styleReferences : []) {
+    const name = String(source?.name ?? '').trim();
+    const keywords = splitReferenceTerms(source?.keywords);
+    if (!name || !keywords.length) continue;
+    const image = readImage(source);
+    if (image) records.push({ ...image, kind: 'style', name, keywords, enabled: source.enabled !== false });
+  }
+  const styleCount = records.length - imageCount;
+  if (records.length) {
+    await referenceDbRequest('readwrite', store => {
+      for (const record of records) store.add(record);
+    });
   }
 
   state.settings.referenceCharacters = [...currentCharacters, ...importedCharacters];
   persistReferenceSettings();
   await refreshReferenceImages();
-  setStatus(`已导入 ${importedCharacters.length} 个角色、${imageCount} 张参考图`, 'ok');
+  setStatus(`已导入 ${importedCharacters.length} 个角色、${imageCount} 张角色图${styleCount ? `、${styleCount} 条风格参考` : ''}`, 'ok');
   addLog('info', '参考图库导入完成', {
     characters: importedCharacters.map(item => item.name),
     imageCount,
+    styleCount,
   });
 }
 
@@ -2915,25 +3004,30 @@ function makeReferenceButton(text, className = 'secondary') {
   return button;
 }
 
-function renderReferenceImage(character, record) {
+function renderReferenceThumbnail(name, record) {
   const item = makeEl('div');
   item.className = 'oair-reference-image';
   const image = makeEl('img');
-  image.alt = `${character.name}的参考图`;
+  image.alt = `${name}的参考图`;
   image.loading = 'lazy';
   image.decoding = 'async';
   if (record.thumbnailDataUrl) image.src = record.thumbnailDataUrl;
   else referenceThumbnails.observe(image, () => getReferenceThumbnail(record));
-  bindImageActions(image, record.dataUrl, `${character.name} 参考图`);
+  bindImageActions(image, record.dataUrl, `${name} 参考图`);
   const meta = makeEl('div');
   meta.className = 'oair-reference-image-meta';
   meta.textContent = `${record.fileName || '参考图'}\n${record.width || '?'}x${record.height || '?'} · ${Math.max(1, Math.round((record.size || 0) / 1024))} KB`;
+  item.append(image, meta);
+  return item;
+}
 
+function renderReferenceImage(character, record) {
+  const item = renderReferenceThumbnail(character.name, record);
   const form = makeEl('form');
   form.className = 'oair-reference-image-style';
   const field = makeEl('label');
   field.className = 'oair-field oair-reference-style-field';
-  field.textContent = '风格';
+  field.textContent = '角色预设';
   const input = makeEl('input');
   input.type = 'text';
   input.value = normalizeReferenceStyle(record.style);
@@ -2941,7 +3035,7 @@ function renderReferenceImage(character, record) {
   field.appendChild(input);
   const actions = makeEl('div');
   actions.className = 'oair-btn-row';
-  const save = makeReferenceButton('保存风格');
+  const save = makeReferenceButton('保存预设');
   save.type = 'submit';
   const remove = makeReferenceButton('删除图片', 'danger');
   form.addEventListener('submit', async event => {
@@ -2953,7 +3047,7 @@ function renderReferenceImage(character, record) {
     try {
       await updateReferenceImageStyle(record.id, input.value);
     } catch (error) {
-      setStatus(`保存参考图风格失败：${error.message}`, 'error');
+      setStatus(`保存角色预设失败：${error.message}`, 'error');
     } finally {
       save.disabled = false;
       input.disabled = false;
@@ -2965,14 +3059,80 @@ function renderReferenceImage(character, record) {
   }));
   actions.append(save, remove);
   form.append(field, actions);
-  item.append(image, meta, form);
+  item.append(form);
   return item;
+}
+
+function renderStyleReferenceEditor(existing = null) {
+  const form = q('#oair_style_reference_editor').content.firstElementChild.cloneNode(true);
+  const fields = form.querySelector('fieldset');
+  const name = form.elements.namedItem('name');
+  const keywords = form.elements.namedItem('keywords');
+  const image = form.elements.namedItem('image');
+  const enabled = form.elements.namedItem('enabled');
+  const remove = form.querySelector('[data-style-reference-remove]');
+  image.required = !existing;
+  if (existing) {
+    const preview = renderReferenceThumbnail(existing.name, existing);
+    preview.classList.add('oair-style-reference-preview');
+    form.classList.add('oair-style-reference-card');
+    form.prepend(preview);
+    name.value = existing.name;
+    keywords.value = existing.keywords.join(', ');
+    enabled.checked = existing.enabled;
+    form.querySelector('[data-style-reference-file-label]').textContent = '替换风格图片';
+    remove.hidden = false;
+    remove.addEventListener('click', async () => {
+      if (!(state.uiWindow || W).confirm(`删除风格参考“${existing.name}”及其图片？`)) return;
+      fields.disabled = true;
+      try {
+        await removeReferenceImage(existing.id);
+      } catch (error) {
+        setStatus(`删除风格参考失败：${error.message}`, 'error');
+      } finally {
+        fields.disabled = false;
+      }
+    });
+  }
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (fields.disabled) return;
+    fields.disabled = true;
+    try {
+      await saveStyleReference(existing, {
+        name: name.value.trim(),
+        keywords: splitReferenceTerms(keywords.value),
+        enabled: enabled.checked,
+        file: image.files[0],
+      });
+      if (!existing) {
+        const details = q('#oair_style_reference_create');
+        details.open = false;
+        details.querySelector('summary').focus();
+      }
+    } catch (error) {
+      setStatus(`保存风格参考失败：${error.message}`, 'error');
+    } finally {
+      fields.disabled = false;
+    }
+  });
+  return form;
+}
+
+function renderReferenceLibrary() {
+  if (state.activeTab !== 'references') return;
+  referenceThumbnails.reset();
+  renderReferenceCharacters();
+  const styles = [...state.referenceImages.values()]
+    .filter(item => item.kind === 'style')
+    .sort((a, b) => a.createdAt - b.createdAt);
+  q('#oair_style_reference_new').replaceChildren(renderStyleReferenceEditor());
+  q('#oair_style_reference_list').replaceChildren(...styles.map(renderStyleReferenceEditor));
 }
 
 function renderReferenceCharacters() {
   const list = q('#oair_reference_character_list');
   if (!list || state.activeTab !== 'references') return;
-  referenceThumbnails.reset();
   list.innerHTML = '';
   const characters = getReferenceCharacters();
   const count = q('#oair_reference_character_count');
@@ -3021,7 +3181,7 @@ function renderReferenceCharacters() {
     nameInput.addEventListener('change', () => {
       const value = nameInput.value.trim();
       if (value) updateReferenceCharacter(character.id, { name: value });
-      renderReferenceCharacters();
+      renderReferenceLibrary();
     });
     nameField.appendChild(nameInput);
     const aliasField = makeEl('label');
@@ -3047,7 +3207,7 @@ function renderReferenceCharacters() {
     styleFields.className = 'oair-grid-2';
     const styleField = makeEl('label');
     styleField.className = 'oair-field oair-reference-style-field';
-    styleField.textContent = '出图参考图风格';
+    styleField.textContent = '出图角色预设';
     const styleSelect = makeEl('select');
     const styles = [null, ...new Set(['', ...groups.keys()])];
     if (!styles.includes(character.referenceStyle)) styles.push(character.referenceStyle);
@@ -3069,7 +3229,7 @@ function renderReferenceCharacters() {
 
     const uploadField = makeEl('label');
     uploadField.className = 'oair-field oair-reference-style-field';
-    uploadField.textContent = '本次上传的风格';
+    uploadField.textContent = '本次上传的角色预设';
     const uploadStyle = makeEl('input');
     uploadStyle.type = 'text';
     uploadStyle.placeholder = '留空为默认';
@@ -3121,17 +3281,33 @@ function renderReferenceMatchPreview() {
   if (!output) return;
   const prompt = q('#oair_test_prompt')?.value || '';
   if (!prompt.trim()) {
-    output.textContent = '在“测试与图库”填写提示词后，这里会显示角色匹配结果。';
+    output.textContent = '在「生图测试」填入生图描述，即可查看匹配结果和将要发送的图片。';
     return;
   }
   const context = resolveReferenceContext(prompt);
+  let request;
+  try {
+    request = buildImageRequest(prompt, context, { preview: true });
+  } catch (error) {
+    output.textContent = `无法预览参考图：${error.message}`;
+    return;
+  }
+  const attached = request.referenceContext.images;
+  const describeAttachment = image => {
+    const index = attached.indexOf(image);
+    return index < 0 ? `${image.fileName}（未发送）` : `图${index + 1} ${image.fileName}`;
+  };
   const lines = context.matches.map(({ id, name, style, imageCount }) => {
-    const title = `${name} · ${referenceStyleLabel(style)}`;
+    const title = `角色参考 · ${name} · ${referenceStyleLabel(style)}`;
     if (!imageCount) return `${title} · 无匹配图`;
-    const files = context.images.filter(image => image.characterId === id).map(image => image.fileName);
+    const files = context.images.filter(image => image.characterId === id).map(describeAttachment);
     return `${title} · ${imageCount} 张（${files.join('、')}）`;
   });
+  const style = context.images.find(image => image.kind === 'style');
+  if (style) lines.push(`风格参考 · ${style.name} · 命中“${style.matchedTerm}” · ${describeAttachment(style)}`);
   if (!context.images.length) lines.push('本次使用文生图。');
+  else if (!attached.length) lines.push('额外请求体覆盖了多模态消息，本次不发送匹配到的参考图。');
+  else if (attached.length < context.images.length) lines.push('当前后端配置只发送一张参考图。');
   output.textContent = lines.join('\n');
 }
 
@@ -3150,7 +3326,7 @@ function switchPanelTab(tabName) {
     pane.hidden = pane.dataset.oairTabPane !== state.activeTab;
   });
   if (state.activeTab === 'references') {
-    renderReferenceCharacters();
+    renderReferenceLibrary();
     renderReferenceMatchPreview();
   }
 }
@@ -3532,7 +3708,7 @@ function makeUi() {
   writeSettingsToUi();
   resetSteps();
   renderLogs();
-  renderReferenceCharacters();
+  renderReferenceLibrary();
   renderReferenceMatchPreview();
   bindPromptProfileEditor();
   bindProfilePreview();

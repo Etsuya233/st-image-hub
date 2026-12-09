@@ -105,6 +105,22 @@ test('前处理加入的角色不参与参考图匹配，设置临时切换时�
   assert.equal(record.promptPreprocessor.template, preset.template);
 });
 
+test('风格触发词只读原始描述，图库记录实际提交的风格图', async () => {
+  const app = fixture({ promptPreprocessorPresets: [{ ...preset, template: '像素风格\n{{prompt}}' }] });
+  app.state.referenceImages.set('pixel', {
+    id: 'pixel', kind: 'style', name: '像素风格', keywords: ['像素风格'], enabled: true,
+    fileName: 'pixel.png', dataUrl: 'data:image/png;base64,AQ==',
+  });
+  const plain = await app.processPromptToImage('Forest', { sourceSnapshot, previewOnly: true });
+  assert.equal(plain.records[0].references.length, 0);
+  const mixed = await app.processPromptToImage('Alice，像素风格', { sourceSnapshot, previewOnly: true });
+  const mixedBody = JSON.parse(app.requests[1]);
+  assert.deepEqual(mixedBody.images, ['data:image/png;base64,AA==', 'data:image/png;base64,AQ==']);
+  assert.deepEqual({ ...mixed.records[0].references[1] }, {
+    id: 'pixel', kind: 'style', fileName: 'pixel.png', styleName: '像素风格', matchedTerm: '像素风格',
+  });
+});
+
 test('预览采用实际请求的文本字段，包括额外请求体覆盖和 multipart 追加字段', () => {
   const { buildImageRequest, previewImageRequestText, resolveReferenceContext, state } = fixture();
   const prompt = 'Alice';
