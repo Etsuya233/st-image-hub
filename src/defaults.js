@@ -131,6 +131,12 @@ export const DEFAULT_REFERENCE_PROMPT_TEMPLATE = [
   '{{prompt}}',
 ].join('\n');
 
+export const DEFAULT_PREPROCESSOR = {
+  id: 'default-image-prompt',
+  name: '默认',
+  template: '请根据以下提示词生成图片，并且只返回最终图片。\n\n{{prompt}}',
+};
+
 export const defaultSettings = {
   // 'wand' = 挂到酒馆扩展菜单（输入框旁的魔法棒）；'floating' = 右下角可拖拽悬浮窗按钮
   entryPoint: 'wand',
@@ -156,9 +162,8 @@ export const defaultSettings = {
   retryMaxAttempts: 3,
   retryDelayMs: 5000,
   retryStatuses: '429,500,502,503,504',
-  promptPreprocessorPresets: [],
-  activePromptPreprocessorId: '',
-  promptTemplate: '请根据以下提示词生成图片，并且只返回最终图片。\n\n{{prompt}}',
+  promptPreprocessorPresets: [{ ...DEFAULT_PREPROCESSOR }],
+  activePromptPreprocessorId: DEFAULT_PREPROCESSOR.id,
   extractionRegex: '/<pic[^>]*\\sprompt="([^"]+)"[^>]*>/g',
   responseImageRegex: '/!\\[[^\\]]*\\]\\(([^)\\s]+)\\)/g',
   extraBody: '',

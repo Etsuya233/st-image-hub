@@ -2,7 +2,7 @@ import { mountImageViewer } from './image-viewer.js';
 import { captureSource, sourceIsCurrent, saveGeneratedImage, listImages, createGallery } from './gallery.js';
 import { blobToDataUrl, createThumbnail, createThumbnailLoader } from './thumbnails.js';
 import { createEntries } from './entry.js';
-import { imageRequestHeaders, settingsWithGenerationConfig } from './generation-config.js';
+import { imageRequestHeaders, migrateLegacyPromptTemplate, settingsWithGenerationConfig } from './generation-config.js';
 import { createGenerationConfigControls } from './generation-config-ui.js';
 import { createPromptPreprocessorControls } from './prompt-preprocessor-ui.js';
 import * as tavern from './tavern.js';
@@ -761,9 +761,7 @@ function buildImageRequest(
     : matchedReferences;
   const finalPrompt = hasReferences
     ? fillPromptTemplate(settings.referencePromptTemplate, backendPrompt, referenceContext)
-    : settings.promptTemplate.includes('{{prompt}}')
-      ? settings.promptTemplate.replaceAll('{{prompt}}', () => backendPrompt)
-      : `${settings.promptTemplate}\n\n${backendPrompt}`;
+    : backendPrompt;
   const extraBody = parseJsonLoose(settings.extraBody, {});
   const n = Math.max(1, Number(settings.imageN) || 1);
   const url = hasReferences && settings.referenceServiceUrl
@@ -1748,7 +1746,12 @@ function writeSettingsToUi() {
 }
 
 function loadSettings() {
-  state.settings = { ...defaultSettings, ...tavern.loadSettings() };
+  const saved = tavern.loadSettings();
+  state.settings = { ...defaultSettings, ...saved };
+  const hasLegacyTemplate = Object.hasOwn(saved, 'promptTemplate');
+  if (hasLegacyTemplate) {
+    state.settings = migrateLegacyPromptTemplate(state.settings, saved.activePromptPreprocessorId);
+  }
   state.settings.referenceDefaultStyle = normalizeReferenceStyle(state.settings.referenceDefaultStyle);
   state.settings.referenceCharacters = normalizeReferenceCharacters(state.settings.referenceCharacters);
   state.settings.summaryProfiles = normalizePromptProfiles(state.settings.summaryProfiles);
@@ -1756,9 +1759,8 @@ function loadSettings() {
   state.settings.fallbackProfileId = getFallbackProfile().id;
   migratePromptHandlingSettings();
   applyImagePromptWordingRules();
-  if (migratePromptProfiles()) {
+  if (migratePromptProfiles() || hasLegacyTemplate) {
     tavern.saveSettings(state.settings);
-    console.log(`[${NS}] 已把旧的整理/补救提示词迁入提示词预设`);
   }
 }
 

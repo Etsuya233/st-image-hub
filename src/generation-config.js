@@ -1,4 +1,4 @@
-import { defaultSettings } from './defaults.js';
+import { defaultSettings, DEFAULT_PREPROCESSOR } from './defaults.js';
 
 const FILE_TYPE = 'st-image-hub-generation-config';
 
@@ -8,7 +8,7 @@ export const GENERATION_FIELDS = {
   timeoutMs: '超时', normalizeImagePrompt: '压缩提示词', maxImagePromptChars: '提示词长度上限',
   imageSafetyPrefix: '图片安全前缀', imageSize: '图片尺寸', imageN: '图片数量',
   retryMaxAttempts: '最大请求次数', retryDelayMs: '重试间隔', retryStatuses: '重试状态码',
-  promptTemplate: '生图模板', responseImageRegex: '图片响应正则', extraBody: '额外请求体',
+  responseImageRegex: '图片响应正则', extraBody: '额外请求体',
   promptPreprocessorPresets: 'Prompt 前处理模板', activePromptPreprocessorId: '当前前处理模板',
   referenceEnabled: '启用参考图', referenceDefaultStyle: '默认参考图风格',
   referenceRequestMode: '图生图请求格式',
@@ -64,6 +64,10 @@ export function validateGenerationConfig(config) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('config 必须是配置对象');
   if (!Object.keys(config).length) throw new Error('配置文件没有可导入的字段');
   for (const [key, value] of Object.entries(config)) {
+    if (key === 'promptTemplate') {
+      if (typeof value !== 'string') throw new Error('旧版生图模板必须是文本');
+      continue;
+    }
     if (!Object.hasOwn(GENERATION_FIELDS, key)) throw new Error(`不支持的配置字段：${key}`);
     const label = GENERATION_FIELDS[key];
     if (key === 'headers') { validateImageHeaders(value); continue; }
@@ -123,9 +127,34 @@ export function readGenerationConfig(text) {
   return structuredClone(file.config);
 }
 
+// 旧版即使选了「原样」，发送文生图时也会在描述外再套一层 promptTemplate。
+export function migrateLegacyPromptTemplate(settings, previousSelection) {
+  const { promptTemplate, ...next } = settings;
+  const presets = [...next.promptPreprocessorPresets];
+  function addPreset(id, name, template) {
+    const existing = presets.find(item => item.template === template && item.name === name);
+    if (existing) return existing.id;
+    let uniqueId = id;
+    for (let i = 2; presets.some(item => item.id === uniqueId); i++) uniqueId = `${id}-${i}`;
+    presets.push({ id: uniqueId, name, template });
+    return uniqueId;
+  }
+  const defaultId = addPreset(DEFAULT_PREPROCESSOR.id, DEFAULT_PREPROCESSOR.name, DEFAULT_PREPROCESSOR.template);
+  let legacyId = defaultId;
+  if (!promptTemplate?.trim() || promptTemplate === '{{prompt}}') {
+    legacyId = '';
+  } else if (promptTemplate !== DEFAULT_PREPROCESSOR.template) {
+    legacyId = addPreset('legacy-image-prompt', '旧版生图模板', promptTemplate);
+  }
+  return { ...next, promptPreprocessorPresets: presets, activePromptPreprocessorId: previousSelection || legacyId };
+}
+
 export function settingsWithGenerationConfig(settings, config) {
   validateGenerationConfig(config);
-  const next = { ...settings, ...structuredClone(config) };
+  let next = { ...settings, ...structuredClone(config) };
+  if (Object.hasOwn(config, 'promptTemplate')) {
+    next = migrateLegacyPromptTemplate(next, config.activePromptPreprocessorId);
+  }
   if (next.activePromptPreprocessorId && !next.promptPreprocessorPresets?.some(preset => preset.id === next.activePromptPreprocessorId)) {
     throw new Error('找不到当前选中的 Prompt 前处理模板');
   }

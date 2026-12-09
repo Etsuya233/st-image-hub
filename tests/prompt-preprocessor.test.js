@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
-import { defaultSettings } from '../src/defaults.js';
+import { defaultSettings, DEFAULT_PREPROCESSOR } from '../src/defaults.js';
 import { imageRequestHeaders } from '../src/generation-config.js';
 
 const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
@@ -26,7 +26,6 @@ function fixture(overrides = {}, fetchImage) {
     maxImagePromptChars: 0,
     imageSafetyPrefix: 'Drawing: ',
     retryMaxAttempts: 2,
-    promptTemplate: 'TEXT\n{{prompt}}',
     referenceEnabled: true,
     referenceRequestMode: 'json-reference',
     referencePromptTemplate: 'REF {{characters}} {{reference_count}}\n{{prompt}}',
@@ -58,25 +57,27 @@ function fixture(overrides = {}, fetchImage) {
   return { ...context, requests };
 }
 
-test('文生图先规范化再套预设和请求模板，保留美元符号和占位符字面量', () => {
+test('文生图先规范化再套所选预设，保留美元符号和占位符字面量', () => {
   const { buildImageRequest } = fixture();
   const rawPrompt = "Forest\n   $& $` $' $$ {{characters}} {{prompt}}";
   const normalized = "Drawing:Forest $& $` $' $$ {{characters}} {{prompt}}";
   const request = buildImageRequest(rawPrompt);
-  assert.equal(JSON.parse(request.fetchBody).prompt, `TEXT\nStudio with Bob\n${normalized}\nRepeat: ${normalized}`);
+  assert.equal(JSON.parse(request.fetchBody).prompt, `Studio with Bob\n${normalized}\nRepeat: ${normalized}`);
 });
 
-test('旧设置和选择原样时保持文生图行为，元数据记录 null', async () => {
-  for (const mode of ['legacy', 'original']) {
-    const app = fixture({ activePromptPreprocessorId: '' });
-    if (mode === 'legacy') {
-      delete app.state.settings.activePromptPreprocessorId;
-      delete app.state.settings.promptPreprocessorPresets;
-    }
-    const result = await app.processPromptToImage('Forest', { sourceSnapshot, previewOnly: true });
-    assert.equal(JSON.parse(app.requests[0]).prompt, 'TEXT\nDrawing:Forest');
-    assert.equal(result.records[0].promptPreprocessor, null);
-  }
+test('默认模板沿用原生图指令；切换原样后预览、提交和图库记录同时切换', async () => {
+  const app = fixture({ promptPreprocessorPresets: defaultSettings.promptPreprocessorPresets,
+    activePromptPreprocessorId: defaultSettings.activePromptPreprocessorId });
+  const expected = '请根据以下提示词生成图片，并且只返回最终图片。\n\nDrawing:Forest';
+  assert.equal(app.previewImageRequestText('Forest'), expected);
+  const first = await app.processPromptToImage('Forest', { sourceSnapshot, previewOnly: true });
+  assert.equal(JSON.parse(app.requests[0]).prompt, expected);
+  assert.equal(first.records[0].promptPreprocessor.id, DEFAULT_PREPROCESSOR.id);
+  app.state.settings.activePromptPreprocessorId = '';
+  assert.equal(app.previewImageRequestText('Forest'), 'Drawing:Forest');
+  const second = await app.processPromptToImage('Forest', { sourceSnapshot, previewOnly: true });
+  assert.equal(JSON.parse(app.requests[1]).prompt, 'Drawing:Forest');
+  assert.equal(second.records[0].promptPreprocessor, null);
 });
 
 test('前处理加入的角色不参与参考图匹配，设置临时切换时重试和元数据仍使用首次请求', async () => {

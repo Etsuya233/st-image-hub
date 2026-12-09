@@ -66,7 +66,7 @@ export function createGenerationConfigControls(panel, { readSettings, applyConfi
     fileInput.disabled = true;
     try {
       pendingConfig = readGenerationConfig(await file.text());
-      const fields = Object.keys(pendingConfig).map(key => GENERATION_FIELDS[key]).join('、');
+      const fields = Object.keys(pendingConfig).map(key => key === 'promptTemplate' ? '旧版生图模板（迁入 Prompt 前处理）' : GENERATION_FIELDS[key]).join('、');
       const credentialSummary = ['apiKey', 'headers'].map(key => {
         if (!Object.hasOwn(pendingConfig, key)) return `${GENERATION_FIELDS[key]}：保留当前值`;
         const value = pendingConfig[key];
@@ -78,7 +78,10 @@ export function createGenerationConfigControls(panel, { readSettings, applyConfi
         Object.hasOwn(pendingConfig, 'serviceUrl') ? `服务地址：${pendingConfig.serviceUrl || '（清空）'}` : '',
         Object.hasOwn(pendingConfig, 'model') ? `模型：${pendingConfig.model || '（清空）'}` : '',
         credentialSummary,
-        '文件未包含的字段保留当前值。点击“应用配置”后保存。',
+        Object.hasOwn(pendingConfig, 'promptTemplate')
+          ? '旧版生图模板将迁入前处理列表，并按旧配置选择模板。'
+          : '文件未包含的字段保留当前值。',
+        '点击“应用配置”后保存。',
       ].filter(Boolean).join('\n');
       preview.hidden = false;
     } catch (error) { reportError(error); }

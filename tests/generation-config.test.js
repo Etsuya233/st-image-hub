@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { defaultSettings } from '../src/defaults.js';
+import { defaultSettings, DEFAULT_PREPROCESSOR } from '../src/defaults.js';
 import {
   GENERATION_FIELDS, generationConfigFile, readGenerationConfig,
   settingsWithGenerationConfig, imageRequestHeaders,
@@ -69,6 +69,26 @@ test('导入拒绝无效的前处理预设和不存在的活动 ID', () => {
   assert.throws(() => settingsWithGenerationConfig(current, {
     promptPreprocessorPresets: [preset], activePromptPreprocessorId: 'missing',
   }));
+});
+
+test('迁移旧版固定模板，保留已选预设；导出和再次加载都不会叠加模板', () => {
+  const custom = { id: 'custom', name: '测试', template: '墨线：{{prompt}}' };
+  const legacy = { promptTemplate: '旧指令 {{prompt}}', activePromptPreprocessorId: custom.id, promptPreprocessorPresets: [custom] };
+  const file = generationConfigFile(settings(), false);
+  const merged = settingsWithGenerationConfig(settings(), readGenerationConfig(JSON.stringify({ ...file, config: legacy })));
+  assert.equal(merged.activePromptPreprocessorId, custom.id);
+  assert.deepEqual(merged.promptPreprocessorPresets.map(p => p.template), [custom.template, DEFAULT_PREPROCESSOR.template, legacy.promptTemplate]);
+  assert.ok(!Object.hasOwn(merged, 'promptTemplate'));
+  assert.ok(!Object.hasOwn(generationConfigFile(merged, false).config, 'promptTemplate'));
+  const olderFile = { promptTemplate: legacy.promptTemplate };
+  const imported = settingsWithGenerationConfig(merged, olderFile);
+  assert.deepEqual(imported.promptPreprocessorPresets, merged.promptPreprocessorPresets);
+  assert.equal(imported.promptPreprocessorPresets.find(p => p.id === imported.activePromptPreprocessorId).template, legacy.promptTemplate);
+  assert.equal(settingsWithGenerationConfig(merged, { promptTemplate: '' }).activePromptPreprocessorId, '');
+  assert.equal(settingsWithGenerationConfig(merged, { promptTemplate: DEFAULT_PREPROCESSOR.template }).activePromptPreprocessorId, DEFAULT_PREPROCESSOR.id);
+  assert.throws(() => settingsWithGenerationConfig(merged, { promptTemplate: [] }));
+  const deleted = settingsWithGenerationConfig(merged, { activePromptPreprocessorId: '', promptPreprocessorPresets: [] });
+  assert.deepEqual(settingsWithGenerationConfig(settings(), generationConfigFile(deleted, false).config).promptPreprocessorPresets, []);
 });
 
 test('文件类型、版本和所有字段完整校验，失败不修改当前配置', () => {
@@ -179,11 +199,12 @@ test('按实际附件顺序标注角色，多张参考图使用 multipart 数组
   assert.deepEqual(await Promise.all(images.map(image => image.text())), ['first-image', 'second-image', 'third-image']);
   const prompt = form.get('prompt').replaceAll('\r\n', '\n');
   assert.match(prompt, /图1：秋元悦也\n图2：秋元悦也\n图3：方亦楷/);
-  assert.match(prompt, /参考角色：秋元悦也、方亦楷，共 3 张。\ndraw$/);
+  assert.ok(prompt.endsWith('参考角色：秋元悦也、方亦楷，共 3 张。\n' + DEFAULT_PREPROCESSOR.template.replace('{{prompt}}', 'draw')));
 });
 
 test('多模态和 JSON 参考图编号一致，JSON 单值字段只标注实际发送的图', () => {
   const current = settings();
+  current.activePromptPreprocessorId = '';
   const context = vm.createContext({
     state: { settings: current }, imageRequestHeaders,
     normalizeImagePromptForBackend: prompt => ({ backendPrompt: prompt }),
