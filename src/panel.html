@@ -420,7 +420,7 @@
     </div>
     <div class="oair-section" data-oair-section="style-references">
       <div class="oair-section-title">风格参考</div>
-      <div class="oair-help">生图描述命中任一触发词时，会附上一张风格图。命中多条规则时，优先用触发词更长的一条。</div>
+      <div class="oair-help">生图描述命中任一触发词时，会附上该规则下的风格图。命中多条规则时，优先用触发词更长的一条。</div>
       <details class="oair-request-preview" id="oair_style_reference_create">
         <summary>新增风格参考</summary>
         <div id="oair_style_reference_new"></div>
@@ -433,7 +433,11 @@
               <label class="oair-field">风格名称<input name="name" placeholder="例如：像素风格" required></label>
               <label class="oair-field">触发词（逗号分隔）<input name="keywords" placeholder="例如：像素风格, pixel art" required></label>
             </div>
-            <label class="oair-field"><span data-style-reference-file-label>风格图片</span><input type="file" name="image" accept="image/*"></label>
+            <div class="oair-btn-row oair-style-reference-picker">
+              <button class="oair-btn secondary" data-style-reference-pick type="button">选择风格图片</button>
+              <span class="oair-help" data-style-reference-selection role="status">未选择图片</span>
+              <input type="file" name="image" accept="image/*" multiple hidden>
+            </div>
             <label class="oair-check"><input type="checkbox" name="enabled" checked>启用匹配</label>
             <div class="oair-btn-row">
               <button class="oair-btn" type="submit">保存风格参考</button>

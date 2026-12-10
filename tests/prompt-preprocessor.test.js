@@ -107,8 +107,12 @@ test('前处理加入的角色不参与参考图匹配，设置临时切换时�
 
 test('风格触发词只读原始描述，图库记录实际提交的风格图', async () => {
   const app = fixture({ promptPreprocessorPresets: [{ ...preset, template: '像素风格\n{{prompt}}' }] });
+  app.state.referenceImages.set('pixel-style', {
+    id: 'pixel-style', kind: 'style-group', name: '像素风格', keywords: ['像素风格'],
+    enabled: true, createdAt: 1, imageIds: ['pixel'],
+  });
   app.state.referenceImages.set('pixel', {
-    id: 'pixel', kind: 'style', name: '像素风格', keywords: ['像素风格'], enabled: true,
+    id: 'pixel', kind: 'style-image',
     fileName: 'pixel.png', dataUrl: 'data:image/png;base64,AQ==',
   });
   const plain = await app.processPromptToImage('Forest', { sourceSnapshot, previewOnly: true });

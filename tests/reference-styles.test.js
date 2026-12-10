@@ -82,9 +82,15 @@ test('筛选严格匹配风格，未命中的角色不占角色数上限且不�
   assert.equal(resolveReferenceContext('Alice').images.length, 0);
 });
 
-const styleImage = (id, name, keywords, options = {}) => ({
-  ...image(id, undefined, undefined), kind: 'style', name, keywords, enabled: true, ...options,
+const styleImage = (id, options = {}) => ({
+  ...image(id, undefined, undefined), kind: 'style-image', ...options,
 });
+
+function styleGroup(id, name, keywords, images, enabled = true) {
+  return [{
+    id, kind: 'style-group', name, keywords, enabled, createdAt: 1, imageIds: images.map(image => image.id),
+  }, ...images];
+}
 
 test('风格图匹配原始描述，选最长触发词，且不会替换角色预设', () => {
   const { resolveReferenceContext, state } = fixture({
@@ -92,9 +98,10 @@ test('风格图匹配原始描述，选最长触发词，且不会替换角色�
   }, [
     image('casual', 'alice', '休闲服'),
     image('pixel-alice', 'alice', '像素风格'),
-    styleImage('pixel', '像素风格', ['像素风格', 'pixel art']),
-    styleImage('short', '低分辨率', ['像素']),
-    styleImage('disabled', '另一种画法', ['黄昏像素风格'], { enabled: false }),
+    ...styleGroup('pixel-style', '像素风格', ['像素风格', 'pixel art'], [styleImage('pixel')]),
+    ...styleGroup('short-style', '低分辨率', ['像素'], [styleImage('short')]),
+    ...styleGroup('disabled-style', '另一种画法', ['黄昏像素风格'], [styleImage('disabled')], false),
+    ...styleGroup('empty-style', '夜景', ['黄昏像素风格的车站'], []),
   ]);
   const context = resolveReferenceContext('Alice 站在黄昏像素风格的车站');
   assert.equal(context.images.length, 2);
@@ -114,26 +121,30 @@ test('风格独立触发图生图，混合模式按发送顺序编号，单图�
     activePromptPreprocessorId: '',
   }, [
     image('alice-photo', 'alice', ''),
-    styleImage('pixel', '像素风格', ['像素风格'], { dataUrl: 'data:image/png;base64,AQ==' }),
+    ...styleGroup('pixel-style', '像素风格', ['像素风格'], [
+      styleImage('pixel', { dataUrl: 'data:image/png;base64,AQ==' }),
+      styleImage('pixel-night', { dataUrl: 'data:image/png;base64,Ag==' }),
+    ]),
   ]);
   const build = prompt => app.buildImageRequest(prompt, app.resolveReferenceContext(prompt));
   const mixed = JSON.parse(build('Alice 像素风格').fetchBody);
-  assert.deepEqual(mixed.images, ['data:image/png;base64,AA==', 'data:image/png;base64,AQ==']);
-  assert.match(mixed.prompt, /图1：Alice\n图2：风格参考（像素风格）/);
+  assert.deepEqual(mixed.images, ['data:image/png;base64,AA==', 'data:image/png;base64,AQ==', 'data:image/png;base64,Ag==']);
+  assert.match(mixed.prompt, /图1：Alice\n图2：风格参考（像素风格）[^\n]+\n图3：风格参考（像素风格）/);
   const styleOnly = JSON.parse(build('像素风格').fetchBody);
-  assert.deepEqual(styleOnly.images, ['data:image/png;base64,AQ==']);
+  assert.deepEqual(styleOnly.images, ['data:image/png;base64,AQ==', 'data:image/png;base64,Ag==']);
   assert.match(styleOnly.prompt, /图1：风格参考（像素风格）/);
   assert.doesNotMatch(styleOnly.prompt, /保留角色|脸、发型/);
   assert.equal(Object.hasOwn(styleOnly, 'reference_characters'), false);
 
   app.state.settings.referenceRequestMode = 'multipart-edit';
   const form = build('Alice 像素风格').fetchBody;
-  assert.deepEqual(form.getAll('image[]').map(file => file.name), ['alice-photo.png', 'pixel.png']);
+  assert.deepEqual(form.getAll('image[]').map(file => file.name), ['alice-photo.png', 'pixel.png', 'pixel-night.png']);
 
   app.state.settings.referenceRequestMode = 'chat-multimodal';
   const content = JSON.parse(build('像素风格').fetchBody).messages[0].content;
   assert.match(content[0].text, /图1：风格参考（像素风格）/);
   assert.equal(content[1].image_url.url, 'data:image/png;base64,AQ==');
+  assert.equal(content[2].image_url.url, 'data:image/png;base64,Ag==');
 
   app.state.settings.referenceRequestMode = 'json-reference';
   app.state.settings.referenceJsonField = 'reference_image';
@@ -142,10 +153,10 @@ test('风格独立触发图生图，混合模式按发送顺序编号，单图�
   assert.doesNotMatch(single.prompt, /图2/);
   app.prompt.value = 'Alice 像素风格';
   app.renderReferenceMatchPreview();
-  assert.match(app.preview.textContent, /命中“像素风格” · pixel.png（未发送）/);
+  assert.match(app.preview.textContent, /命中“像素风格” · pixel.png（未发送）、pixel-night.png（未发送）/);
   app.prompt.value = '像素风格';
   app.renderReferenceMatchPreview();
-  assert.match(app.preview.textContent, /图1 pixel.png/);
+  assert.match(app.preview.textContent, /图1 pixel.png、pixel-night.png（未发送）/);
   assert.equal(JSON.parse(build('像素风格').fetchBody).reference_image, 'data:image/png;base64,AQ==');
 
   app.state.settings.referenceRequestMode = 'chat-multimodal';
@@ -158,16 +169,19 @@ test('风格独立触发图生图，混合模式按发送顺序编号，单图�
 test('导出全部包含风格图，按角色导出仅包含该角色', async () => {
   const library = fixture({ referenceCharacters: [{ id: 'alice', name: 'Alice' }] }, [
     image('alice-photo', 'alice', ''),
-    styleImage('pixel', '像素风格', ['像素风格', 'pixel art'], { thumbnailDataUrl: 'cache' }),
+    ...styleGroup('pixel-style', '像素风格', ['像素风格', 'pixel art'], [
+      styleImage('pixel-night', { thumbnailDataUrl: 'cache' }),
+      styleImage('pixel-day'),
+    ]),
   ]);
   const payload = library.buildReferenceExport();
-  assert.equal(payload.styleReferences[0].id, 'pixel');
-  assert.equal(Object.hasOwn(payload.styleReferences[0], 'thumbnailDataUrl'), false);
+  assert.equal(payload.styleReferences[0].id, 'pixel-style');
+  assert.equal(Object.hasOwn(payload.styleReferences[0].images[0], 'thumbnailDataUrl'), false);
   assert.equal(Object.hasOwn(library.buildReferenceExport(['alice']), 'styleReferences'), false);
   const restored = fixture({});
   await restored.importReferenceLibrary({ text: async () => JSON.stringify(payload) });
-  assert.equal(restored.resolveReferenceContext('Alice pixel art').images.length, 2);
-  assert.equal(restored.resolveReferenceContext('像素风格').images[0].name, '像素风格');
+  assert.equal(restored.resolveReferenceContext('Alice pixel art').images.length, 3);
+  assert.deepEqual(Array.from(restored.resolveReferenceContext('像素风格').images, image => image.id), ['pixel-night', 'pixel-day']);
 });
 
 test('图库导入导出保留角色覆盖与图片风格，也接受旧版数据', async () => {
