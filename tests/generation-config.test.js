@@ -1,3 +1,4 @@
+import { imagePromptComposition } from '../src/prompt-composer.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -145,9 +146,10 @@ test('设置与请求日志隐藏全部自定义头，任意名称的凭据均�
 });
 test('实际请求组装使用自定义鉴权和参考图，multipart 正文保留文件', async () => {
   const current = settings();
+  delete current.imagePromptProfiles;
   current.headers = [{ name: 'authorization', value: 'Custom live-test' }];
   const context = vm.createContext({
-    state: { settings: current }, imageRequestHeaders, FormData,
+    state: { settings: current }, imagePromptComposition, structuredClone, imageRequestHeaders, FormData,
     normalizeImagePromptForBackend: prompt => ({ backendPrompt: prompt }),
     parseJsonLoose: text => text ? JSON.parse(text) : {},
     dataUrlToBlob: () => new Blob(['test-image'], { type: 'image/png' }),
@@ -171,11 +173,12 @@ test('实际请求组装使用自定义鉴权和参考图，multipart 正文保�
 
 test('按实际附件顺序标注角色，多张参考图使用 multipart 数组字段上传', async () => {
   const current = settings();
+  delete current.imagePromptProfiles;
   current.referenceRequestMode = 'auto';
   current.referenceServiceUrl = 'https://api.openai.com/v1/images/edits';
   current.referencePromptTemplate = '参考角色：{{characters}}，共 {{reference_count}} 张。\n{{prompt}}';
   const context = vm.createContext({
-    state: { settings: current }, imageRequestHeaders, FormData,
+    state: { settings: current }, imagePromptComposition, structuredClone, imageRequestHeaders, FormData,
     normalizeImagePromptForBackend: prompt => ({ backendPrompt: prompt }),
     parseJsonLoose: text => text ? JSON.parse(text) : {},
     dataUrlToBlob: dataUrl => new Blob([dataUrl], { type: 'image/png' }),
@@ -204,9 +207,10 @@ test('按实际附件顺序标注角色，多张参考图使用 multipart 数组
 
 test('多模态和 JSON 参考图编号一致，JSON 单值字段只标注实际发送的图', () => {
   const current = settings();
+  delete current.imagePromptProfiles;
   current.activePromptPreprocessorId = '';
   const context = vm.createContext({
-    state: { settings: current }, imageRequestHeaders,
+    state: { settings: current }, imagePromptComposition, structuredClone, imageRequestHeaders,
     normalizeImagePromptForBackend: prompt => ({ backendPrompt: prompt }),
     parseJsonLoose: () => ({}),
   });

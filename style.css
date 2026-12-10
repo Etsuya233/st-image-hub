@@ -74,7 +74,7 @@
   background: rgba(15, 18, 24, .98);
   border-bottom: 1px solid rgba(255,255,255,.12);
 }
-.oair-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+.oair-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
 .oair-tab {
   color:rgba(233,238,245,.78);
   background:rgba(255,255,255,.06);
@@ -378,6 +378,17 @@
 .oair-prompt-content { width:100%; min-height:96px; }
 .oair-preview-usage { padding:1px 6px; border-radius:9px; background:rgba(255,225,155,.16); color:#f5d99b; font-size:11px; font-weight:500; }
 .oair-profile-editor code { padding:1px 4px; border-radius:3px; background:rgba(0,0,0,.35); color:#9bdcff; font-size:11.5px; }
+.oair-composition-add { display:flex; align-items:end; gap:8px; flex-wrap:wrap; }
+.oair-composition-add > .oair-field { flex:1 1 180px; }
+.oair-composition-preview { display:grid; gap:10px; padding-top:12px; border-top:1px solid rgba(155,220,255,.2); }
+.oair-composition-preview summary { cursor:pointer; color:#9bdcff; line-height:1.6; }
+.oair-composition-step { margin:6px 0; border-left:2px solid rgba(155,220,255,.3); padding:4px 8px; }
+.oair-composition-text, .oair-composition-step pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:360px; overflow:auto; padding:10px; border-radius:5px; background:rgba(0,0,0,.28); color:#dbe7f4; font:12px/1.6 ui-monospace,Consolas,monospace; }
+.oair-composition-source { display:inline; padding:0; border:0; border-radius:2px; background:transparent; color:inherit; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; text-align:left; cursor:pointer; }
+.oair-composition-source:hover, .oair-composition-source:focus-visible { background:rgba(155,220,255,.13); outline:1px solid rgba(155,220,255,.5); }
+#oair_composition_hint { white-space:pre-line; }
+#oair_composition_hint[data-tone="warning"] { color:#f5d99b; }
+#oair_composition_editor[hidden], #oair_prompt_summary[hidden], #oair_prompt_image_test[hidden], #oair_composition_main_preview[hidden], #oair_composition_image_preview[hidden], #oair_composition_edit_panel[hidden] { display:none; }
 /* 预设预览：只看当前楼层组装出来的消息 */
 .oair-profile-preview { display:grid; gap:8px; padding:10px; border:1px solid rgba(255,255,255,.13); border-radius:6px; background:rgba(0,0,0,.24); }
 .oair-profile-preview[hidden] { display:none; }

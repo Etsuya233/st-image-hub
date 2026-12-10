@@ -1,4 +1,5 @@
 import { defaultSettings, DEFAULT_PREPROCESSOR } from './defaults.js';
+import { legacyImagePromptProfiles, validatePromptProfiles } from './prompt-composer.js';
 
 const FILE_TYPE = 'st-image-hub-generation-config';
 
@@ -10,6 +11,8 @@ export const GENERATION_FIELDS = {
   retryMaxAttempts: '最大请求次数', retryDelayMs: '重试间隔', retryStatuses: '重试状态码',
   responseImageRegex: '图片响应正则', extraBody: '额外请求体',
   promptPreprocessorPresets: 'Prompt 前处理模板', activePromptPreprocessorId: '当前前处理模板',
+  imagePromptProfiles: '生图 Prompt 组合', activeImagePromptProfileId: '当前生图组合',
+  allowPromptOverride: '高级 Prompt 覆盖',
   referenceEnabled: '启用参考图', referenceDefaultStyle: '全局角色预设',
   referenceRequestMode: '图生图请求格式',
   referenceServiceUrl: '图生图地址', referenceJsonField: '参考图字段名',
@@ -83,6 +86,10 @@ export function validateGenerationConfig(config) {
       }
       continue;
     }
+    if (key === 'imagePromptProfiles') {
+      validatePromptProfiles(value, config.activeImagePromptProfileId ?? value?.[0]?.id);
+      continue;
+    }
     if (typeof value !== typeof defaultSettings[key]) throw new Error(`${label}的类型无效`);
     if (NUMBER_LIMITS[key]) {
       const [min, max] = NUMBER_LIMITS[key];
@@ -154,6 +161,16 @@ export function settingsWithGenerationConfig(settings, config) {
   let next = { ...settings, ...structuredClone(config) };
   if (Object.hasOwn(config, 'promptTemplate')) {
     next = migrateLegacyPromptTemplate(next, config.activePromptPreprocessorId);
+  }
+  if (!Object.hasOwn(config, 'imagePromptProfiles') && ['promptTemplate', 'promptPreprocessorPresets', 'activePromptPreprocessorId', 'referencePromptTemplate'].some(key => Object.hasOwn(config, key))) {
+    const legacy = legacyImagePromptProfiles(next);
+    next.imagePromptProfiles = legacy.profiles;
+    next.activeImagePromptProfileId = legacy.activeId;
+  }
+  if (next.imagePromptProfiles) validatePromptProfiles(next.imagePromptProfiles, next.activeImagePromptProfileId);
+  if (Object.hasOwn(config, 'extraBody') && !Object.hasOwn(config, 'allowPromptOverride') && !Object.hasOwn(config, 'imagePromptProfiles')) {
+    const extra = config.extraBody.trim() ? JSON.parse(config.extraBody) : {};
+    next.allowPromptOverride = Object.hasOwn(extra, 'prompt') || Object.hasOwn(extra, 'messages');
   }
   if (next.activePromptPreprocessorId && !next.promptPreprocessorPresets?.some(preset => preset.id === next.activePromptPreprocessorId)) {
     throw new Error('找不到当前选中的 Prompt 前处理模板');

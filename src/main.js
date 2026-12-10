@@ -4,9 +4,10 @@ import { blobToDataUrl, createThumbnail, createThumbnailLoader } from './thumbna
 import { createEntries } from './entry.js';
 import { imageRequestHeaders, migrateLegacyPromptTemplate, settingsWithGenerationConfig } from './generation-config.js';
 import { createGenerationConfigControls } from './generation-config-ui.js';
-import { createPromptPreprocessorControls } from './prompt-preprocessor-ui.js';
+import { createPromptCompositionControls } from './prompt-composition-ui.js';
+import { activePromptProfile, composePrompt, imagePromptComposition, migratePromptCompositions } from './prompt-composer.js';
 import * as tavern from './tavern.js';
-import { defaultSettings, DEFAULT_MAIN_PROMPT, DEFAULT_REFERENCE_PROMPT_TEMPLATE, IMAGE_PROMPT_WORDING_RULES, CONTEXT_SECTIONS, createDefaultProfiles, createDefaultProfileFor } from './defaults.js';
+import { defaultSettings, IMAGE_PROMPT_WORDING_RULES, CONTEXT_SECTIONS, createDefaultProfiles, createDefaultProfileFor } from './defaults.js';
 
 const NS = 'OAIRImage2CharacterReference';
 const SECTION_STATE_KEY = 'oair_image2_character_reference_collapsed_sections_v1';
@@ -19,8 +20,8 @@ const PROMPT_ROLE_LABELS = { system: '系统', user: '用户', assistant: '助�
 const MATERIAL_SECTION_HINTS = {
   reply: '本次 assistant 回复的正文（生成时会去掉 <pic> 标签）',
   character: '当前角色卡的名字、描述、性格、场景、示例对话和开场白',
-  worldbook: '该楼层会激活的世界书条目，数量上限取第 4 步的「世界书激活条目上限」',
-  history: '截到所选楼层为止的最近聊天记录，条数取第 4 步的「聊天历史条数」',
+  worldbook: '该楼层会激活的世界书条目，数量上限取整理设置中的「世界书激活条目上限」',
+  history: '截到所选楼层为止的最近聊天记录，条数取整理设置中的「聊天历史条数」',
   variables: '当前聊天的变量表（可能包含敏感信息）',
 };
 const REFERENCE_DB_NAME = 'oair_image2_character_reference_v1';
@@ -45,7 +46,7 @@ const state = {
   panel: null,
   entries: null,
   generationConfigControls: null,
-  promptPreprocessorControls: null,
+  promptCompositionControls: null,
   uiWindow: null,
   uiDocument: null,
   steps: new Map(),
@@ -733,41 +734,6 @@ function referenceImageMetadata(image) {
   return { id, fileName, characterName: image.characterName, style: image.style };
 }
 
-function fillPromptTemplate(template, prompt, referenceContext) {
-  const characters = referenceContext.characters.map(item => item.name).join('、') || '无';
-  const notes = referenceContext.characters
-    .map(item => item.notes ? `${item.name}：${item.notes}` : '')
-    .filter(Boolean)
-    .join('\n') || '无';
-  const replacements = {
-    '{{prompt}}': prompt,
-    '{{characters}}': characters,
-    '{{character_names}}': characters,
-    '{{reference_count}}': String(referenceContext.images.length),
-    '{{reference_notes}}': notes,
-  };
-  const hasCharacters = referenceContext.characters.length > 0;
-  let result = hasCharacters ? String(template || '').replace(
-    /\{\{(?:prompt|characters|character_names|reference_count|reference_notes)\}\}/g,
-    token => replacements[token],
-  ) : prompt;
-  if (!result.includes(prompt)) result = `${result}\n\n${prompt}`;
-  const orderedReferences = referenceContext.images.map((image, index) => {
-    const use = image.kind === 'style'
-      ? `风格参考（${image.name}），只参考画法、色彩和质感。人物、物件和构图以本次生图描述为准。`
-      : image.characterName;
-    return `图${index + 1}：${use}`;
-  });
-  return [
-    hasCharacters
-      ? '参考图按上传顺序编号。请按下列对应关系保留每个角色各自的脸、发型和服装特征。'
-      : '参考图按上传顺序编号。请按各图标注的用途生成图片。',
-    ...orderedReferences,
-    '',
-    result.trim(),
-  ].join('\n');
-}
-
 function resolveReferenceRequestMode(hasReferences, settings = state.settings) {
   if (!hasReferences) return 'text-only';
   const configured = String(settings.referenceRequestMode || 'auto');
@@ -778,45 +744,35 @@ function resolveReferenceRequestMode(hasReferences, settings = state.settings) {
   return 'json-reference';
 }
 
-function applyPromptPreprocessor(prompt, settings) {
-  const { activePromptPreprocessorId, promptPreprocessorPresets } = settings;
-  const preset = activePromptPreprocessorId && Array.isArray(promptPreprocessorPresets)
-    ? promptPreprocessorPresets.find(item => item?.id === activePromptPreprocessorId)
-    : null;
-  if (typeof preset?.template !== 'string' || !preset.template.trim()) {
-    return { prompt, preset: null };
-  }
-  const { id, name, template } = preset;
-  return {
-    prompt: template.includes('{{prompt}}')
-      ? template.replaceAll('{{prompt}}', () => prompt)
-      : `${template}\n\n${prompt}`,
-    preset: { id, name, template },
-  };
-}
-
 function buildImageRequest(
   prompt,
   matchedReferences = { characters: [], images: [] },
-  { settings = state.settings, preview = false } = {},
+  { settings = state.settings, preview = false, finalPromptOverride } = {},
 ) {
   const normalized = normalizeImagePromptForBackend(prompt, settings);
-  const processed = applyPromptPreprocessor(normalized.backendPrompt, settings);
-  const backendPrompt = processed.prompt;
   const hasReferences = Boolean(matchedReferences.images.length);
   const mode = resolveReferenceRequestMode(hasReferences, settings);
   const referenceField = String(settings.referenceJsonField || 'images').trim() || 'images';
+  if (hasReferences && mode === 'json-reference' && /^(prompt|messages|model|n|size|reference_characters)$/i.test(referenceField)) throw new Error('参考图字段不能使用 prompt、messages 或其他请求参数名');
+  const extraBody = parseJsonLoose(settings.extraBody, {});
+  const overrides = ['prompt', 'messages'].filter(key => Object.hasOwn(extraBody, key));
+  if (overrides.length && !settings.allowPromptOverride) throw new Error('额外请求体包含 prompt 或 messages；请删除该字段，或明确启用高级 Prompt 覆盖');
+  if (finalPromptOverride != null && overrides.length) throw new Error('请先移除额外请求体中的 prompt / messages，再编辑本次最终文本');
+  if (mode === 'multipart-edit' && Object.hasOwn(extraBody, 'messages')) throw new Error('multipart 图生图不支持 messages 覆盖，请使用 prompt');
+  if (mode === 'multipart-edit' && Object.hasOwn(extraBody, 'prompt') && typeof extraBody.prompt !== 'string') throw new Error('multipart 的 prompt 覆盖必须是文本');
   const singleReference = hasReferences && mode === 'json-reference' && /^(image|reference_image)$/i.test(referenceField);
-  const referenceContext = singleReference
+  let referenceContext = singleReference
     ? {
       characters: matchedReferences.characters.filter(character => character.id === matchedReferences.images[0].characterId),
       images: matchedReferences.images.slice(0, 1),
     }
     : matchedReferences;
-  const finalPrompt = hasReferences
-    ? fillPromptTemplate(settings.referencePromptTemplate, backendPrompt, referenceContext)
-    : backendPrompt;
-  const extraBody = parseJsonLoose(settings.extraBody, {});
+  if (mode === 'chat-multimodal' && Object.hasOwn(extraBody, 'messages')) referenceContext = { matches: [], characters: [], images: [] };
+  referenceContext = structuredClone(referenceContext);
+  const composition = imagePromptComposition(normalized.backendPrompt, settings, referenceContext);
+  let finalPrompt = finalPromptOverride ?? composition.text;
+  if (mode === 'multipart-edit' && Object.hasOwn(extraBody, 'prompt')) finalPrompt = extraBody.prompt;
+  if (typeof finalPrompt !== 'string' || !finalPrompt.trim()) throw new Error('最终生图 Prompt 为空，请启用画面描述或填写文字条目');
   const n = Math.max(1, Number(settings.imageN) || 1);
   const url = hasReferences && settings.referenceServiceUrl
     ? settings.referenceServiceUrl
@@ -825,11 +781,10 @@ function buildImageRequest(
   let fetchBody;
   let bodyForLog;
   let promptField = 'prompt';
-  let extraMultipartPrompt;
 
   if (mode === 'multipart-edit') {
     const extraFields = Object.entries(extraBody)
-      .filter(([, value]) => value != null)
+      .filter(([key, value]) => key !== 'prompt' && value != null)
       .map(([key, value]) => [key, typeof value === 'object' ? JSON.stringify(value) : String(value)]);
     if (!preview) {
       const form = new FormData();
@@ -866,7 +821,6 @@ function buildImageRequest(
       })),
     };
     body = bodyForLog;
-    extraMultipartPrompt = extraFields.find(([key]) => key === 'prompt')?.[1];
   } else if (mode === 'chat-multimodal') {
     promptField = 'messages';
     const content = [
@@ -921,8 +875,8 @@ function buildImageRequest(
     bodyForLog,
     finalPrompt,
     promptField,
-    extraMultipartPrompt,
-    promptPreprocessor: processed.preset,
+    promptPreprocessor: null,
+    composition: { ...composition, normalization: structuredClone(normalized), manuallyEdited: finalPromptOverride != null, overrides },
     normalized,
     mode,
     referenceContext: mode === 'chat-multimodal' && Object.hasOwn(extraBody, 'messages')
@@ -952,7 +906,7 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   }
 }
 
-async function callImageApi(prompt, referenceContext = { characters: [], images: [] }) {
+async function callImageApi(prompt, referenceContext = { characters: [], images: [] }, preparedRequest = null) {
   const retryStatuses = getRetryStatuses();
   const maxAttempts = Math.max(1, Number(state.settings.retryMaxAttempts) || 1);
   const retryDelayMs = Math.max(0, Number(state.settings.retryDelayMs) || 0);
@@ -960,7 +914,7 @@ async function callImageApi(prompt, referenceContext = { characters: [], images:
   let lastError = null;
 
   updateStep('request', 'running', '正在组装请求体');
-  const request = buildImageRequest(prompt, referenceContext);
+  const request = preparedRequest ?? buildImageRequest(prompt, referenceContext);
   updateStep('request', 'ok', `模式 ${request.mode}`);
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     addLog('info', '图片请求体已组装', {
@@ -974,6 +928,7 @@ async function callImageApi(prompt, referenceContext = { characters: [], images:
       replacementsApplied: request.normalized.replacementsApplied,
       truncated: request.normalized.truncated,
       promptPreprocessor: request.promptPreprocessor,
+      promptComposition: request.composition,
       finalPrompt: request.finalPrompt,
       body: request.bodyForLog,
       headers: request.headers,
@@ -1368,7 +1323,7 @@ function submittedImageRequestText(request) {
   const prompt = body.prompt == null || typeof body.prompt === 'string'
     ? body.prompt ?? ''
     : JSON.stringify(body.prompt, null, 2);
-  return request.extraMultipartPrompt == null ? prompt : `${prompt}\n\n${request.extraMultipartPrompt}`;
+  return prompt;
 }
 
 async function processPromptToImage(prompt, options = {}) {
@@ -1389,7 +1344,7 @@ async function processPromptToImage(prompt, options = {}) {
     if (!prompt?.trim()) throw new Error('绘图提示词为空');
     updateStep('config', 'ok', '配置读取成功');
 
-    const referenceContext = resolveReferenceContext(prompt);
+    const referenceContext = options.preparedRequest?.referenceContext ?? resolveReferenceContext(prompt);
     const referenceDetail = referenceContext.images.length
       ? `选出 ${referenceContext.images.length} 张参考图`
       : '未匹配到可用参考图，使用文生图';
@@ -1397,7 +1352,7 @@ async function processPromptToImage(prompt, options = {}) {
     addLog('info', '参考图匹配完成', {
       enabled: state.settings.referenceEnabled,
       prompt,
-      characters: referenceContext.matches.map(item => ({
+      characters: (referenceContext.matches ?? referenceContext.characters).map(item => ({
         id: item.id,
         name: item.name,
         matchedTerm: item.matchedTerm,
@@ -1406,7 +1361,7 @@ async function processPromptToImage(prompt, options = {}) {
       })),
       images: referenceContext.images.map(referenceImageMetadata),
     });
-    const result = await callImageApi(prompt.trim(), referenceContext);
+    const result = await callImageApi(prompt.trim(), referenceContext, options.preparedRequest);
     const submittedReferences = result.request.referenceContext;
 
     const completedAt = new Date().toISOString();
@@ -1426,6 +1381,7 @@ async function processPromptToImage(prompt, options = {}) {
         generationMs: result.elapsedMs, elapsedBeforeSaveMs: Math.round(performance.now() - runStarted),
         attempts: result.attempt, prompt, submittedPrompt,
         promptPreprocessor: result.request.promptPreprocessor ?? null,
+        promptComposition: result.request.composition ?? null,
         parameters: { model: result.request.body.model, size: result.request.body.size,
           n: result.request.body.n, mode: result.request.mode },
         references: submittedReferences.images.map(referenceImageMetadata),
@@ -1482,17 +1438,19 @@ async function onGenerationAfterCommands(...args) {
   try {
     if (!state.settings.enabled || !state.settings.injectMainPrompt) return;
     tavern.uninjectPrompts([INJECT_ID]);
+    const prompt = composePrompt(activePromptProfile(state.settings, 'main'), { expandVariables: false }).text;
+    if (!prompt.trim()) return;
     tavern.injectPrompts([{
       id: INJECT_ID,
       depth: 0,
       role: 'system',
-      content: state.settings.mainPrompt,
+      content: prompt,
       should_scan: false,
     }]);
     addLog('info', '已为本次生成注入 Image Hub 主提示词', {
       eventArgs: args,
       injectId: INJECT_ID,
-      prompt: state.settings.mainPrompt,
+      prompt,
     });
     setStatus('已注入本次 Image Hub 提示规则', 'ok');
   } catch (error) {
@@ -1630,18 +1588,7 @@ function readPanelSettings() {
 function getSettingsFromUi() {
   const next = readPanelSettings();
   state.settings = settingsWithGenerationConfig(next, { headers: next.headers });
-  applyImagePromptWordingRules();
   return state.settings;
-}
-
-function appendImagePromptWordingRules(text) {
-  const value = String(text || '').trim();
-  if (value.includes('【image2 绘图提示词措辞控制】')) return value;
-  return `${value}\n\n${IMAGE_PROMPT_WORDING_RULES}`.trim();
-}
-
-function applyImagePromptWordingRules() {
-  state.settings.mainPrompt = appendImagePromptWordingRules(state.settings.mainPrompt);
 }
 
 // 旧版本把措辞规则拼在 summaryPrompt / fallbackPrompt 末尾一起保存，迁移时按标记切掉，改由预设条目承担。
@@ -1792,7 +1739,7 @@ function writeSettingsToUi() {
       el.value = value ?? '';
     }
   });
-  state.promptPreprocessorControls?.writeSettings();
+  state.promptCompositionControls?.writeSettings();
 }
 
 function loadSettings() {
@@ -1808,8 +1755,14 @@ function loadSettings() {
   state.settings.summaryProfileId = getSummaryProfile().id;
   state.settings.fallbackProfileId = getFallbackProfile().id;
   migratePromptHandlingSettings();
-  applyImagePromptWordingRules();
-  if (migratePromptProfiles() || hasLegacyTemplate) {
+  const compositionMigration = migratePromptCompositions(state.settings, saved);
+  state.settings = compositionMigration.settings;
+  if (!Object.hasOwn(saved, 'mainPromptProfiles')) {
+    for (const profile of state.settings.summaryProfiles) {
+      for (const entry of profile.prompts) if (entry.content === IMAGE_PROMPT_WORDING_RULES) entry.enabled = false;
+    }
+  }
+  if (migratePromptProfiles() || hasLegacyTemplate || compositionMigration.changed) {
     tavern.saveSettings(state.settings);
   }
 }
@@ -1877,7 +1830,7 @@ function setTestPrompt(value) {
   if (!input) return;
   input.value = value;
   renderReferenceMatchPreview();
-  state.promptPreprocessorControls?.renderPreview();
+  state.promptCompositionControls?.inputChanged();
 }
 
 function logTestFailure(error) {
@@ -1885,7 +1838,8 @@ function logTestFailure(error) {
   setStatus(`测试失败：${error.message}`, 'error');
 }
 
-async function runImageTest() {
+async function runImageTest({ edited = false } = {}) {
+  if (!edited && !state.promptCompositionControls.save()) return;
   if (!saveSettings()) return;
   const input = q('#oair_test_prompt');
   let prompt = input?.value?.trim() || '';
@@ -1893,7 +1847,7 @@ async function runImageTest() {
     try {
       const extracted = readTestFloorPrompt();
       prompt = extracted.prompt;
-      setTestPrompt(prompt);
+      if (!edited) setTestPrompt(prompt);
       setStatus(`提示词为空，已从第 ${extracted.messageId} 楼提取`, 'ok');
     } catch (error) {
       logTestFailure(error);
@@ -1901,9 +1855,10 @@ async function runImageTest() {
     }
   }
   try {
-    await processPromptToImage(prompt, { previewOnly: true });
-  } catch {
-    // Already logged by processPromptToImage.
+    const preparedRequest = edited ? state.promptCompositionControls.prepareEditedRequest() : null;
+    await processPromptToImage(prompt, { previewOnly: true, preparedRequest });
+  } catch (error) {
+    logTestFailure(error);
   }
 }
 
@@ -2106,7 +2061,7 @@ async function generatePromptByScriptContext({
     if (!hasMaterial) throw new Error('没有可用于整理的上下文或消息正文');
 
     const { messages, skipped } = buildProfileMessages(profile, { sourceMessage, texts });
-    if (!messages.length) throw new Error(`预设「${profile.name}」没有可发送的 Prompt，请在第 4 步检查条目开关`);
+    if (!messages.length) throw new Error(`预设「${profile.name}」没有可发送的 Prompt，请在「Prompt → 整理／补救模型」检查条目开关`);
 
     updateStep('prompt', 'running', sourceLabel === 'fallback' ? '正在补救生成 <pic> 提示词' : '正在调用 AI 整理提示词');
     addLog('info', '已按预设组装提示词请求', {
@@ -2928,6 +2883,11 @@ function bindPromptProfileEditor() {
   bindDom('#oair_profile_delete', 'click', deletePromptProfile);
   bindDom('#oair_profile_reset_prompts', 'click', resetPromptProfilePrompts);
   bindDom('#oair_profile_add_prompt', 'click', addPromptEntry);
+  bindDom('#oair_profile_add_wording', 'click', () => {
+    const profile = getEditingProfile();
+    profile.prompts.push({ id: newId('wording'), kind: 'text', name: '措辞控制规则', role: 'system', enabled: false, content: IMAGE_PROMPT_WORDING_RULES });
+    commitPromptProfileChange();
+  });
   bindDom('#oair_profile_export', 'click', exportPromptProfiles);
   bindDom('#oair_profile_import', 'click', () => q('#oair_profile_import_file')?.click());
   bindDom('#oair_profile_import_file', 'change', event => {
@@ -3388,7 +3348,7 @@ function renderReferenceMatchPreview() {
   }
   const attached = request.referenceContext.images;
   const describeAttachment = image => {
-    const index = attached.indexOf(image);
+    const index = attached.findIndex(item => item.id === image.id);
     return index < 0 ? `${image.fileName}（未发送）` : `图${index + 1} ${image.fileName}`;
   };
   const lines = context.matches.map(({ id, name, style, imageCount }) => {
@@ -3413,7 +3373,7 @@ function switchPanelTab(tabName) {
   if (!generatedGallery) generatedGallery = createGallery(state.panel, { openLightbox: openImageLightbox, setStatus });
   state.panel.dataset.oairTab = tabName;
   if (tabName === 'gallery') generatedGallery.load().catch(error => setStatus(error.message, 'error'));
-  if (tabName === 'main') state.promptPreprocessorControls?.renderPreview();
+  if (tabName === 'prompts') state.promptCompositionControls?.renderPreview();
   qa('[data-oair-tab]').forEach(button => {
     const active = button.dataset.oairTab === state.activeTab;
     button.classList.toggle('active', active);
@@ -3434,7 +3394,7 @@ function setPanelVisible(visible) {
   state.panel.hidden = !visible;
   if (visible) {
     syncPanelLayout();
-    state.promptPreprocessorControls?.renderPreview();
+    state.promptCompositionControls?.renderPreview();
   }
 }
 
@@ -3785,22 +3745,32 @@ function makeUi() {
     setStatus,
   });
   state.disposers.push(() => state.generationConfigControls.dispose());
-  state.promptPreprocessorControls = createPromptPreprocessorControls(panel, {
+  state.promptCompositionControls = createPromptCompositionControls(panel, {
     getSettings: () => state.settings,
+    readSettings: readPanelSettings,
     saveSelection: selection => {
-      const next = { ...state.settings, ...selection };
+      const next = { ...readPanelSettings(), ...selection };
+      next.mainPrompt = composePrompt(activePromptProfile(next, 'main'), { expandVariables: false }).text;
       tavern.saveSettings(next);
       state.settings = next;
     },
-    previewRequest: text => {
-      const settings = readPanelSettings();
+    previewRequest: settings => {
+      const text = q('#oair_test_prompt').value.trim();
       const prompt = text || readTestFloorPrompt({ silent: true, extractionRegex: settings.extractionRegex }).prompt;
-      return previewImageRequestText(prompt, settings);
+      return buildImageRequest(prompt, resolveReferenceContext(prompt, settings), { settings, preview: true });
     },
-    createId: () => newId('preprocessor'),
+    buildEditedRequest: (prompt, references, settings, finalPromptOverride) => buildImageRequest(prompt, references, { settings, finalPromptOverride }),
+    submittedText: submittedImageRequestText,
+    createId: () => newId('composition'),
+    download: downloadTextFile,
     setStatus,
   });
-  state.disposers.push(() => state.promptPreprocessorControls.dispose());
+  state.disposers.push(() => state.promptCompositionControls.dispose());
+  for (const button of qa('[data-open-prompt]')) {
+    const handler = () => { switchPanelTab('prompts'); state.promptCompositionControls.showTarget(button.dataset.openPrompt); };
+    button.addEventListener('click', handler);
+    state.disposers.push(() => button.removeEventListener('click', handler));
+  }
   renderPromptProfileEditor();
   writeSettingsToUi();
   resetSteps();
@@ -3822,12 +3792,6 @@ function makeUi() {
   });
   bindDom('#oair_test_prompt', 'input', renderReferenceMatchPreview);
   bindDom('#oair_btn_save_reference_settings', 'click', saveSettings);
-  bindDom('#oair_btn_reset_reference_prompt', 'click', () => {
-    state.settings.referencePromptTemplate = DEFAULT_REFERENCE_PROMPT_TEMPLATE;
-    writeSettingsToUi();
-    saveSettings();
-    setStatus('默认图生图提示词模板已恢复', 'ok');
-  });
   bindDom('#oair_btn_add_reference_character', 'click', createReferenceCharacter);
   bindDom('#oair_reference_new_name', 'keydown', event => {
     if (event.key === 'Enter') createReferenceCharacter();
@@ -3843,13 +3807,8 @@ function makeUi() {
       if (event.target) event.target.value = '';
     });
   });
-  bindDom('#oair_btn_reset_main_prompt', 'click', () => {
-    state.settings.mainPrompt = DEFAULT_MAIN_PROMPT;
-    writeSettingsToUi();
-    saveSettings();
-    setStatus('默认注入规则已恢复', 'ok');
-  });
   bindDom('#oair_btn_test', 'click', () => runWithButtonBusy('#oair_btn_test', '生成中...', runImageTest));
+  bindDom('#oair_composition_generate_edited', 'click', () => runWithButtonBusy('#oair_composition_generate_edited', '生成中...', () => runImageTest({ edited: true })));
   bindDom('#oair_btn_context_prompt', 'click', () => runWithButtonBusy('#oair_btn_context_prompt', '整理中...', runContextPromptOnly));
   bindDom('#oair_btn_extract_prompt', 'click', () => runWithButtonBusy('#oair_btn_extract_prompt', '提取中...', runExtractPromptFromMessage));
   const clearTestInputs = () => {
@@ -3904,8 +3863,8 @@ export async function init() {
   bindEvent(tavernEvents.GENERATION_AFTER_COMMANDS, onGenerationAfterCommands);
   bindEvent(tavernEvents.MESSAGE_RECEIVED, onMessageReceived);
   const refreshFloorPreview = () => {
-    if (!state.panel.hidden && state.activeTab === 'main' && !q('#oair_test_prompt').value.trim()) {
-      state.promptPreprocessorControls.renderPreview();
+    if (!state.panel.hidden && state.activeTab === 'prompts' && !q('#oair_test_prompt').value.trim()) {
+      state.promptCompositionControls.inputChanged();
     }
   };
   for (const event of [tavernEvents.MESSAGE_RECEIVED, tavernEvents.MESSAGE_EDITED, tavernEvents.MESSAGE_UPDATED,
@@ -3918,6 +3877,7 @@ export async function init() {
   bindEvent(tavernEvents.CHAT_CHANGED, () => {
     clearAutoImageQueue();
     clearInjection();
+    state.promptCompositionControls?.inputChanged();
   });
   const onPageHide = () => destroy('pagehide');
   window.addEventListener('pagehide', onPageHide, { once: true });

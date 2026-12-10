@@ -182,7 +182,8 @@ export function createGallery(root, { openLightbox, setStatus }) {
                 ['保存时累计耗时', elapsedText(record.totalMs)],
                 ['请求次数', record.attempts == null ? '未记录' : String(record.attempts)],
                 ['模型 / 尺寸', `${record.parameters?.model ?? '未记录'} / ${record.parameters?.size ?? '未记录'}`],
-                ['Prompt 前处理', record.promptPreprocessor?.name ?? (record.promptPreprocessor === null ? '原样' : '未记录')],
+                ['Prompt 组合', record.promptComposition?.profile?.name ?? record.promptPreprocessor?.name ?? '未记录'],
+                ['本次文本', record.promptComposition ? (record.promptComposition.manuallyEdited ? '手动编辑了最终文本' : '按组合发送') : '未记录'],
                 ['参考图', references.length ? references.map(({ characterName, fileName, style, kind, styleName, matchedTerm }) => {
                     if (kind === 'style') return `风格参考 · ${styleName}（命中“${matchedTerm}”）：${fileName}`;
                     const label = typeof style === 'string' ? ` · ${style || '默认（留空）'}` : '';

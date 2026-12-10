@@ -1,3 +1,4 @@
+import { imagePromptComposition } from '../src/prompt-composer.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -15,11 +16,13 @@ const functions = [
 
 function fixture(settings, images = []) {
   const state = { settings: { ...defaultSettings, ...settings }, referenceImages: new Map(images.map(image => [image.id, image])) };
+  delete state.settings.imagePromptProfiles;
+  state.settings.allowPromptOverride = true;
   const preview = { textContent: '' };
   const prompt = { value: '' };
   let nextId = 0;
   const context = vm.createContext({
-    state,
+    state, imagePromptComposition, structuredClone,
     q: selector => selector === '#oair_test_prompt' ? prompt : preview,
     newId: prefix => `${prefix}-${++nextId}`,
     referenceDbRequest: async (mode, callback) => callback({ add: image => state.referenceImages.set(image.id, image) }),

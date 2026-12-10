@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const pipeline = source.slice(source.indexOf('function imageMarkdown'), source.indexOf('async function onGenerationAfterCommands'));
 const queue = source.slice(source.indexOf('function autoImageSourceIsCurrent'), source.indexOf('function readPanelSettings'));
-const metadata = source.slice(source.indexOf('function referenceImageMetadata('), source.indexOf('function fillPromptTemplate('));
+const metadata = source.slice(source.indexOf('function referenceImageMetadata('), source.indexOf('function resolveReferenceRequestMode('));
 
 function fixture({ matchedImages = [] } = {}) {
   const timers = new Map();

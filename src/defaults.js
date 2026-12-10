@@ -95,7 +95,7 @@ export const DEFAULT_SUMMARY_PROFILE = {
   prompts: [
     { id: 'summary-instruction', kind: 'text', name: '整理指令', role: 'system', enabled: true, content: DEFAULT_CONTEXT_PROMPT },
     { id: 'summary-material-notice', kind: 'text', name: '素材说明', role: 'system', enabled: true, content: MATERIAL_NOTICE },
-    { id: 'summary-wording-rules', kind: 'text', name: '措辞控制规则', role: 'system', enabled: true, content: IMAGE_PROMPT_WORDING_RULES },
+    { id: 'summary-wording-rules', kind: 'text', name: '措辞控制规则', role: 'system', enabled: false, content: IMAGE_PROMPT_WORDING_RULES },
     ...contextPromptEntries('summary'),
   ],
 };
@@ -107,7 +107,7 @@ export const DEFAULT_FALLBACK_PROFILE = {
   prompts: [
     { id: 'fallback-instruction', kind: 'text', name: '补救指令', role: 'system', enabled: true, content: DEFAULT_FALLBACK_PROMPT },
     { id: 'fallback-material-notice', kind: 'text', name: '素材说明', role: 'system', enabled: true, content: MATERIAL_NOTICE },
-    { id: 'fallback-wording-rules', kind: 'text', name: '措辞控制规则', role: 'system', enabled: true, content: IMAGE_PROMPT_WORDING_RULES },
+    { id: 'fallback-wording-rules', kind: 'text', name: '措辞控制规则', role: 'system', enabled: false, content: IMAGE_PROMPT_WORDING_RULES },
     ...contextPromptEntries('fallback'),
   ],
 };
@@ -137,6 +137,31 @@ export const DEFAULT_PREPROCESSOR = {
   template: '请根据以下提示词生成图片，并且只返回最终图片。\n\n{{prompt}}',
 };
 
+export const DEFAULT_REFERENCE_LABELS = {
+  headerCharacters: '参考图按上传顺序编号。请按下列对应关系保留每个角色各自的脸、发型和服装特征。',
+  headerOther: '参考图按上传顺序编号。请按各图标注的用途生成图片。',
+  characterLine: '图{{index}}：{{character_name}}',
+  styleLine: '图{{index}}：风格参考（{{style_name}}），只参考画法、色彩和质感。人物、物件和构图以本次生图描述为准。',
+};
+
+export function createDefaultImagePromptProfile() {
+  return {
+    id: 'image-default', name: '默认生图', entries: [
+      { id: 'image-instruction', name: '生成指令', kind: 'text', enabled: true, condition: 'always', content: '请根据以下提示词生成图片，并且只返回最终图片。' },
+      { id: 'image-references', name: '参考图对应关系', kind: 'references', enabled: true, condition: 'references', content: '', labels: { ...DEFAULT_REFERENCE_LABELS } },
+      { id: 'image-character-rules', name: '角色一致性要求', kind: 'text', enabled: true, condition: 'characters', content: '请严格参考随请求附带的角色参考图。\n需要保持参考角色的脸部特征、发型、发色、体型轮廓和核心服装识别点一致，但动作、表情、镜头、场景与光线服从本次绘图要求。\n参考角色：{{character_names}}。参考图数量：{{reference_count}}。' },
+      { id: 'image-description', name: '画面描述', kind: 'description', enabled: true, condition: 'always', content: '' },
+    ],
+  };
+}
+
+export function createDefaultMainPromptProfile() {
+  return { id: 'main-default', name: '默认注入', entries: [
+    { id: 'main-instruction', name: '配图规则', kind: 'text', enabled: true, condition: 'always', content: DEFAULT_MAIN_PROMPT },
+    { id: 'main-wording', name: '措辞控制规则', kind: 'text', enabled: false, condition: 'always', content: IMAGE_PROMPT_WORDING_RULES },
+  ] };
+}
+
 export const defaultSettings = {
   // 'wand' = 挂到酒馆扩展菜单（输入框旁的魔法棒）；'floating' = 右下角可拖拽悬浮窗按钮
   entryPoint: 'wand',
@@ -148,6 +173,8 @@ export const defaultSettings = {
   removePicTag: true,
   appendImageToMessage: true,
   mainPrompt: DEFAULT_MAIN_PROMPT,
+  mainPromptProfiles: [createDefaultMainPromptProfile()],
+  activeMainPromptProfileId: 'main-default',
 
   serviceUrl: 'http://127.0.0.1:8199/v1/images/generations',
   apiKey: 'sk-any',
@@ -167,6 +194,9 @@ export const defaultSettings = {
   extractionRegex: '/<pic[^>]*\\sprompt="([^"]+)"[^>]*>/g',
   responseImageRegex: '/!\\[[^\\]]*\\]\\(([^)\\s]+)\\)/g',
   extraBody: '',
+  allowPromptOverride: false,
+  imagePromptProfiles: [createDefaultImagePromptProfile()],
+  activeImagePromptProfileId: 'image-default',
 
   summaryProfiles: createDefaultProfiles(),
   summaryProfileId: DEFAULT_SUMMARY_PROFILE.id,
