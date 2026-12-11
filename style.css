@@ -245,7 +245,7 @@
 .oair-overview-value { color:rgba(233,238,245,.72); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
 /* 参考图与画风共用同一套图片瓦片 */
 .oair-image-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(132px,220px)); justify-content:start; gap:8px; }
-.oair-image-tile { display:grid; gap:5px; min-width:0; }
+.oair-image-tile { display:grid; grid-template-columns:minmax(0,1fr); gap:5px; min-width:0; }
 .oair-image-tile-open {
   display:block;
   width:100%;
@@ -261,8 +261,8 @@
 .oair-image-tile-open img { display:block; width:100%; height:100%; object-fit:contain; }
 .oair-image-tile-open:hover { border-color:rgba(137,190,238,.6); }
 .oair-image-tile-open:focus-visible { outline:2px solid #9bdcff; outline-offset:2px; }
-.oair-image-tile-caption { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:rgba(233,238,245,.62); font-size:11px; line-height:1.4; }
-.oair-image-tile-footer { display:flex; align-items:center; gap:6px; }
+.oair-image-tile-caption { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:rgba(233,238,245,.62); font-size:11px; line-height:1.4; }
+.oair-image-tile-footer { display:flex; align-items:center; gap:6px; min-width:0; }
 .oair-image-tile-footer .oair-btn { margin-left:auto; padding:3px 6px; font-size:11px; flex-shrink:0; }
 .oair-image-tile--add { aspect-ratio:1; }
 .oair-image-tile-add {
