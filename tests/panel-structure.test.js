@@ -52,9 +52,20 @@ test('设置键和元素 ID 不重复', () => {
   assert.deepEqual(settings.filter((key, index) => settings.indexOf(key) !== index), []);
 });
 
-test('角色和画风卡片共用卡片骨架与图片网格', () => {
-  assert.match(main, /card\.className = 'oair-card oair-ref-card';/);
-  assert.equal((main.match(/card\.className = 'oair-card oair-ref-card';/g) || []).length, 2);
+test('生图概览、提示词编辑和预览共用折叠卡片', () => {
+  assert.match(pane('generate'), /<details class="oair-section" data-oair-section="generate-plan">\s*<summary class="oair-section-title">本次会做什么<\/summary>\s*<div id="oair_generate_overview"/);
+  assert.doesNotMatch(pane('generate'), /oair_generate_summary|查看详细步骤|这里按当前画面描述/);
+  for (const section of ['prompt-editor', 'prompt-summary', 'prompt-preview']) {
+    assert.match(pane('prompts'), new RegExp(`<details [^>]*class="oair-section" data-oair-section="${section}" open`));
+  }
+  assert.doesNotMatch(pane('prompts'), /按当前画面描述或聊天楼层生成|oair_composition_(image|main)_skipped/);
+  assert.doesNotMatch(pane('settings'), /data-open-prompt/);
+});
+
+test('角色和画风卡片共用折叠骨架与图片网格', () => {
+  assert.match(main, /makeEl\('details', 'oair-section oair-ref-card'\)/);
+  assert.match(main, /function renderReferenceCharacterCard[\s\S]*?createReferenceCard\(/);
+  assert.match(main, /function renderStyleReferenceCard[\s\S]*?createReferenceCard\(/);
   assert.match(main, /grid\.className = 'oair-image-grid';/);
   assert.doesNotMatch(main, /oair-reference-image-grid|oair-reference-card/);
   assert.match(html, /id="oair_reference_character_list"/);

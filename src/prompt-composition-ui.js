@@ -12,8 +12,8 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
   const root = find('#oair_composition_editor');
   const templateText = find('#oair_image_template_text');
   const images = find('#oair_composition_images');
-  const imageSkipped = find('#oair_composition_image_skipped');
-  const mainSkipped = find('#oair_composition_main_skipped');
+  const mainText = find('#oair_composition_main_text');
+  const mainError = find('#oair_composition_main_error');
   const select = find('#oair_composition_select');
   const name = find('#oair_composition_name');
   const list = find('#oair_composition_entries');
@@ -116,6 +116,7 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
     options(select, Object.fromEntries(items.map(item => [item.id, item.name])), drafts[activeKey]);
     const current = profile();
     const builtIn = isImage && current.id === DEFAULT_IMAGE_PROMPT_TEMPLATE.id;
+    find('#oair_composition_title').textContent = isImage ? '生图模板' : '主对话组合';
     name.value = current.name;
     name.readOnly = builtIn;
     find('#oair_composition_select_label').textContent = isImage ? '选择模板' : '选择组合';
@@ -150,16 +151,9 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
     find('#oair_composition_image_preview').hidden = value !== 'image';
     find('#oair_composition_main_preview').hidden = value !== 'main';
     const profilePreview = find('#oair_profile_preview');
-    if (profilePreview) profilePreview.hidden = value !== 'summary' || !profilePreview.childElementCount;
+    profilePreview.hidden = value !== 'summary' || !profilePreview.childElementCount;
+    find('#oair_prompt_preview_details').hidden = value === 'summary' && profilePreview.hidden;
     if (value !== 'summary') { renderEditor(); renderPreview(); }
-  }
-  function renderMainSkipped(trace) {
-    if (!mainSkipped) return;
-    const skipped = trace.filter(step => step.status === 'disabled' || step.status === 'empty');
-    mainSkipped.hidden = !skipped.length;
-    mainSkipped.textContent = skipped.length
-      ? `未发送：${skipped.map(step => `${step.name}（${step.status === 'disabled' ? '已关闭' : '没有内容'}）`).join('、')}`
-      : '';
   }
   function renderAttachments(referenceContext) {
     images.replaceChildren();
@@ -199,32 +193,21 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
       images.append(section);
     }
 
-    const characterCount = referenceContext.images.filter(image => image.kind !== 'style').length;
-    const styleCount = referenceContext.images.filter(image => image.kind === 'style').length;
-    hint.textContent = referenceContext.images.length ? '' : '本次无参考图。';
-    if (imageSkipped) {
-      const notes = [];
-      if (!characterCount) notes.push(referenceContext.characters.length ? '匹配到角色，但没有对应造型的可用图片' : '未匹配到角色参考图');
-      if (!styleCount) notes.push('未选择画风参考图');
-      imageSkipped.hidden = !notes.length;
-      imageSkipped.textContent = notes.length ? `未发送：${notes.join('；')}。` : '';
-    }
+    hint.textContent = referenceContext.images.length ? '' : '无参考图';
   }
   function renderPreview() {
     if (!drafts) return;
     const current = settings();
     const targetValue = find('#oair_prompt_target').value;
     try {
-      const mainComposition = composePrompt(activePromptProfile(current));
-      find('#oair_composition_main_text').textContent = mainComposition.text;
-      renderMainSkipped(mainComposition.trace);
+      mainText.textContent = composePrompt(activePromptProfile(current)).text;
+      mainError.hidden = true;
     } catch (error) {
-      find('#oair_composition_main_text').textContent = '';
-      if (mainSkipped) {
-        mainSkipped.hidden = false;
-        mainSkipped.textContent = `无法预览：${error.message}`;
-      }
+      mainText.textContent = '';
+      mainError.hidden = false;
+      mainError.textContent = `无法预览：${error.message}`;
     }
+    mainText.hidden = !mainText.textContent;
 
     let request = null;
     let requestError = null;
@@ -241,13 +224,11 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
       hint.textContent = `无法预览：${requestError?.message || '没有请求数据'}`;
       images.replaceChildren();
       final.textContent = '';
-      if (imageSkipped) {
-        imageSkipped.hidden = true;
-        imageSkipped.textContent = '';
-      }
+      final.hidden = true;
       return;
     }
     final.textContent = submittedText(request);
+    final.hidden = false;
     renderAttachments(request.referenceContext);
   }
   function validate(scope, items, activeId) {
