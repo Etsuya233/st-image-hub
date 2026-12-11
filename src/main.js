@@ -2,10 +2,10 @@ import { mountImageViewer } from './image-viewer.js';
 import { captureSource, sourceIsCurrent, saveGeneratedImage, listImages, createGallery } from './gallery.js';
 import { blobToDataUrl, createThumbnail, createThumbnailLoader } from './thumbnails.js';
 import { createEntries } from './entry.js';
-import { imageRequestHeaders, migrateLegacyPromptTemplate, settingsWithGenerationConfig } from './generation-config.js';
+import { imageRequestHeaders, parseImageExtraBody, settingsWithGenerationConfig } from './generation-config.js';
 import { createGenerationConfigControls } from './generation-config-ui.js';
 import { createPromptCompositionControls } from './prompt-composition-ui.js';
-import { activePromptProfile, composePrompt, imagePromptComposition, migratePromptCompositions } from './prompt-composer.js';
+import { activeImagePromptTemplate, activePromptProfile, composePrompt, imagePromptComposition, migratePromptCompositions } from './prompt-composer.js';
 import * as tavern from './tavern.js';
 import { defaultSettings, IMAGE_PROMPT_WORDING_RULES, CONTEXT_SECTIONS, createDefaultProfiles, createDefaultProfileFor } from './defaults.js';
 
@@ -313,71 +313,12 @@ function extractPicPrompts(text, { extractionRegex = state.settings.extractionRe
   const prompts = [];
   let match;
   while ((match = regex.exec(text)) !== null) {
-    const prompt = decodeHtmlEntities(match[1] || '').trim();
-    if (prompt) prompts.push(prompt);
+    const prompt = decodeHtmlEntities(match[1] || '');
+    if (prompt.trim()) prompts.push(prompt);
     if (regex.lastIndex === match.index) regex.lastIndex += 1;
   }
   const cleaned = text.replace(regex, '').replace(/\n{3,}/g, '\n\n').trim();
   return { prompts, cleaned };
-}
-
-function parseJsonLoose(text, fallback = {}) {
-  const raw = String(text || '').trim();
-  if (!raw) return fallback;
-  try {
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
-    throw new Error('JSON 必须是对象');
-  } catch (error) {
-    throw new Error(`额外请求体 JSON 解析失败：${error.message}`);
-  }
-}
-
-function compactPromptText(text, maxChars) {
-  const clean = String(text || '').replace(/\s+/g, ' ').trim();
-  if (!maxChars || clean.length <= maxChars) return { text: clean, truncated: false };
-
-  const parts = clean
-    .split(/(?<=[。！？；;.!?])\s*/)
-    .map(part => part.trim())
-    .filter(Boolean);
-  const kept = [];
-  let used = 0;
-  for (const part of parts) {
-    const nextLen = used + part.length;
-    if (kept.length && nextLen > maxChars) break;
-    kept.push(part);
-    used = nextLen;
-    if (used >= maxChars) break;
-  }
-
-  let out = kept.join('');
-  if (!out || out.length > maxChars) out = clean.slice(0, maxChars);
-  return { text: `${out.replace(/[，,、；;：:]*$/, '')}。`, truncated: true };
-}
-
-function normalizeImagePromptForBackend(prompt, settings = state.settings) {
-  const original = String(prompt || '').trim();
-  let text = original.replace(/\s+/g, ' ');
-  const applied = [];
-
-  const maxChars = Math.max(0, Number(settings.maxImagePromptChars) || 0);
-  const compacted = settings.normalizeImagePrompt ? compactPromptText(text, maxChars) : { text, truncated: false };
-  text = compacted.text;
-
-  const prefix = String(settings.imageSafetyPrefix || '').trim();
-  if (settings.normalizeImagePrompt && prefix && !text.includes(prefix)) {
-    text = `${prefix}${text}`;
-  }
-
-  return {
-    originalPrompt: original,
-    backendPrompt: text.trim(),
-    changed: original !== text.trim(),
-    replacementsApplied: applied,
-    truncated: compacted.truncated,
-    maxChars,
-  };
 }
 
 function getRetryStatuses() {
@@ -405,11 +346,6 @@ function normalizeReferenceStyle(value) {
 
 function referenceStyleLabel(style) {
   return style || '默认（留空）';
-}
-
-function splitReferenceTerms(value) {
-  const terms = Array.isArray(value) ? value : String(value ?? '').split(/[,，\n]/);
-  return [...new Set(terms.map(term => String(term).trim()).filter(Boolean))];
 }
 
 function normalizeReferenceCharacter(character = {}) {
@@ -541,7 +477,7 @@ async function refreshReferenceImages({ render = true } = {}) {
     const records = await listReferenceImageRecords();
     state.referenceImages = new Map(records.map(item => [item.id, item]));
     if (render) renderReferenceLibrary();
-    renderReferenceMatchPreview();
+    refreshFixedStyleControls();
     return records;
   } catch (error) {
     addLog('error', '读取参考图库失败', { error: error.message });
@@ -676,7 +612,7 @@ function matchReferenceCharacters(prompt, limit, settings = state.settings) {
 
 function getStyleReferenceGroups() {
   return [...state.referenceImages.values()]
-    .filter(record => record.kind === 'style-group')
+    .filter(record => record.kind === 'style-preset')
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 }
 
@@ -686,24 +622,23 @@ function imagesForStyleReference(group) {
     .filter(record => record?.kind === 'style-image');
 }
 
-function matchStyleReferenceImages(prompt) {
-  const includesTerm = createReferenceTermMatcher(prompt);
-  let selected = [];
-  let longestMatch = 0;
-  for (const group of getStyleReferenceGroups()) {
-    if (!group.enabled || !group.imageIds.length) continue;
-    for (const term of group.keywords) {
-      if (term.length <= longestMatch || !includesTerm(term)) continue;
-      const images = imagesForStyleReference(group);
-      if (!images.length) break;
-      selected = images.map(image => ({ ...image, kind: 'style', name: group.name, matchedTerm: term }));
-      longestMatch = term.length;
-    }
-  }
-  return selected;
+function selectedStylePreset(context = SillyTavern.getContext()) {
+  if (!context.chatId) return null;
+  const preset = state.referenceImages.get(context.chatMetadata?.stImageHubStylePresetId);
+  return preset?.kind === 'style-preset' ? preset : null;
 }
 
-function resolveReferenceContext(prompt, settings = state.settings) {
+function captureFixedStyle() {
+  const preset = selectedStylePreset();
+  if (!preset) return null;
+  return {
+    name: preset.name,
+    description: preset.description,
+    images: imagesForStyleReference(preset).map(image => ({ ...image, kind: 'style', name: preset.name })),
+  };
+}
+
+function resolveReferenceContext(prompt, settings = state.settings, fixedStyle = captureFixedStyle()) {
   const defaultStyle = normalizeReferenceStyle(settings.referenceDefaultStyle);
   const characterLimit = referenceCharacterLimit(settings);
   const imagesPerCharacter = Math.max(1, Number(settings.referenceImagesPerCharacter) || 1);
@@ -722,14 +657,18 @@ function resolveReferenceContext(prompt, settings = state.settings) {
     characters.push(match);
     selected.forEach(image => images.push({ ...image, style, characterName: character.name }));
   }
-  if (settings.referenceEnabled) images.push(...matchStyleReferenceImages(prompt));
-  return { matches, characters, images };
+  if (fixedStyle) images.push(...fixedStyle.images);
+  return {
+    matches, characters, images,
+    styleName: fixedStyle?.name ?? '',
+    styleDescription: fixedStyle?.description ?? '',
+  };
 }
 
 function referenceImageMetadata(image) {
   const { id, fileName } = image;
   if (image.kind === 'style') {
-    return { id, fileName, kind: 'style', styleName: image.name, matchedTerm: image.matchedTerm };
+    return { id, fileName, kind: 'style', styleName: image.name };
   }
   return { id, fileName, characterName: image.characterName, style: image.style };
 }
@@ -747,32 +686,24 @@ function resolveReferenceRequestMode(hasReferences, settings = state.settings) {
 function buildImageRequest(
   prompt,
   matchedReferences = { characters: [], images: [] },
-  { settings = state.settings, preview = false, finalPromptOverride } = {},
+  { settings = state.settings, preview = false, imageTemplate } = {},
 ) {
-  const normalized = normalizeImagePromptForBackend(prompt, settings);
   const hasReferences = Boolean(matchedReferences.images.length);
   const mode = resolveReferenceRequestMode(hasReferences, settings);
   const referenceField = String(settings.referenceJsonField || 'images').trim() || 'images';
   if (hasReferences && mode === 'json-reference' && /^(prompt|messages|model|n|size|reference_characters)$/i.test(referenceField)) throw new Error('参考图字段不能使用 prompt、messages 或其他请求参数名');
-  const extraBody = parseJsonLoose(settings.extraBody, {});
-  const overrides = ['prompt', 'messages'].filter(key => Object.hasOwn(extraBody, key));
-  if (overrides.length && !settings.allowPromptOverride) throw new Error('额外请求体包含 prompt 或 messages；请删除该字段，或明确启用高级 Prompt 覆盖');
-  if (finalPromptOverride != null && overrides.length) throw new Error('请先移除额外请求体中的 prompt / messages，再编辑本次最终文本');
-  if (mode === 'multipart-edit' && Object.hasOwn(extraBody, 'messages')) throw new Error('multipart 图生图不支持 messages 覆盖，请使用 prompt');
-  if (mode === 'multipart-edit' && Object.hasOwn(extraBody, 'prompt') && typeof extraBody.prompt !== 'string') throw new Error('multipart 的 prompt 覆盖必须是文本');
+  const extraBody = parseImageExtraBody(settings.extraBody);
   const singleReference = hasReferences && mode === 'json-reference' && /^(image|reference_image)$/i.test(referenceField);
-  let referenceContext = singleReference
+  const referenceContext = singleReference
     ? {
+      ...matchedReferences,
       characters: matchedReferences.characters.filter(character => character.id === matchedReferences.images[0].characterId),
       images: matchedReferences.images.slice(0, 1),
     }
     : matchedReferences;
-  if (mode === 'chat-multimodal' && Object.hasOwn(extraBody, 'messages')) referenceContext = { matches: [], characters: [], images: [] };
-  referenceContext = structuredClone(referenceContext);
-  const composition = imagePromptComposition(normalized.backendPrompt, settings, referenceContext);
-  let finalPrompt = finalPromptOverride ?? composition.text;
-  if (mode === 'multipart-edit' && Object.hasOwn(extraBody, 'prompt')) finalPrompt = extraBody.prompt;
-  if (typeof finalPrompt !== 'string' || !finalPrompt.trim()) throw new Error('最终生图 Prompt 为空，请启用画面描述或填写文字条目');
+  const composition = imagePromptComposition(prompt, settings, referenceContext, imageTemplate);
+  const finalPrompt = composition.text;
+  if (!finalPrompt.trim()) throw new Error('生图模板展开后的 Prompt 为空');
   const n = Math.max(1, Number(settings.imageN) || 1);
   const url = hasReferences && settings.referenceServiceUrl
     ? settings.referenceServiceUrl
@@ -784,7 +715,7 @@ function buildImageRequest(
 
   if (mode === 'multipart-edit') {
     const extraFields = Object.entries(extraBody)
-      .filter(([key, value]) => key !== 'prompt' && value != null)
+      .filter(([, value]) => value != null)
       .map(([key, value]) => [key, typeof value === 'object' ? JSON.stringify(value) : String(value)]);
     if (!preview) {
       const form = new FormData();
@@ -875,19 +806,10 @@ function buildImageRequest(
     bodyForLog,
     finalPrompt,
     promptField,
-    promptPreprocessor: null,
-    composition: { ...composition, normalization: structuredClone(normalized), manuallyEdited: finalPromptOverride != null, overrides },
-    normalized,
+    composition,
     mode,
-    referenceContext: mode === 'chat-multimodal' && Object.hasOwn(extraBody, 'messages')
-      ? { characters: [], images: [] }
-      : referenceContext,
+    referenceContext,
   };
-}
-
-function previewImageRequestText(prompt, settings = state.settings) {
-  const references = resolveReferenceContext(prompt, settings);
-  return submittedImageRequestText(buildImageRequest(prompt, references, { settings, preview: true }));
 }
 
 async function fetchWithTimeout(url, options, timeoutMs) {
@@ -906,7 +828,7 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   }
 }
 
-async function callImageApi(prompt, referenceContext = { characters: [], images: [] }, preparedRequest = null) {
+async function callImageApi(prompt, referenceContext, imageTemplate) {
   const retryStatuses = getRetryStatuses();
   const maxAttempts = Math.max(1, Number(state.settings.retryMaxAttempts) || 1);
   const retryDelayMs = Math.max(0, Number(state.settings.retryDelayMs) || 0);
@@ -914,7 +836,7 @@ async function callImageApi(prompt, referenceContext = { characters: [], images:
   let lastError = null;
 
   updateStep('request', 'running', '正在组装请求体');
-  const request = preparedRequest ?? buildImageRequest(prompt, referenceContext);
+  const request = buildImageRequest(prompt, referenceContext, { imageTemplate });
   updateStep('request', 'ok', `模式 ${request.mode}`);
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     addLog('info', '图片请求体已组装', {
@@ -922,13 +844,8 @@ async function callImageApi(prompt, referenceContext = { characters: [], images:
       maxAttempts,
       url: request.url,
       mode: request.mode,
-      originalPrompt: request.normalized.originalPrompt,
-      backendPrompt: request.normalized.backendPrompt,
-      promptChanged: request.normalized.changed,
-      replacementsApplied: request.normalized.replacementsApplied,
-      truncated: request.normalized.truncated,
-      promptPreprocessor: request.promptPreprocessor,
-      promptComposition: request.composition,
+      originalPrompt: prompt,
+      promptTemplate: request.composition.profile.name,
       finalPrompt: request.finalPrompt,
       body: request.bodyForLog,
       headers: request.headers,
@@ -1344,7 +1261,7 @@ async function processPromptToImage(prompt, options = {}) {
     if (!prompt?.trim()) throw new Error('绘图提示词为空');
     updateStep('config', 'ok', '配置读取成功');
 
-    const referenceContext = options.preparedRequest?.referenceContext ?? resolveReferenceContext(prompt);
+    const referenceContext = resolveReferenceContext(prompt, state.settings, options.autoJob?.fixedStyle);
     const referenceDetail = referenceContext.images.length
       ? `选出 ${referenceContext.images.length} 张参考图`
       : '未匹配到可用参考图，使用文生图';
@@ -1361,7 +1278,7 @@ async function processPromptToImage(prompt, options = {}) {
       })),
       images: referenceContext.images.map(referenceImageMetadata),
     });
-    const result = await callImageApi(prompt.trim(), referenceContext, options.preparedRequest);
+    const result = await callImageApi(prompt, referenceContext, options.autoJob?.imageTemplate);
     const submittedReferences = result.request.referenceContext;
 
     const completedAt = new Date().toISOString();
@@ -1380,8 +1297,7 @@ async function processPromptToImage(prompt, options = {}) {
         source, startedAt, completedAt,
         generationMs: result.elapsedMs, elapsedBeforeSaveMs: Math.round(performance.now() - runStarted),
         attempts: result.attempt, prompt, submittedPrompt,
-        promptPreprocessor: result.request.promptPreprocessor ?? null,
-        promptComposition: result.request.composition ?? null,
+        promptTemplate: result.request.composition.profile,
         parameters: { model: result.request.body.model, size: result.request.body.size,
           n: result.request.body.n, mode: result.request.mode },
         references: submittedReferences.images.map(referenceImageMetadata),
@@ -1438,7 +1354,7 @@ async function onGenerationAfterCommands(...args) {
   try {
     if (!state.settings.enabled || !state.settings.injectMainPrompt) return;
     tavern.uninjectPrompts([INJECT_ID]);
-    const prompt = composePrompt(activePromptProfile(state.settings, 'main'), { expandVariables: false }).text;
+    const prompt = composePrompt(activePromptProfile(state.settings)).text;
     if (!prompt.trim()) return;
     tavern.injectPrompts([{
       id: INJECT_ID,
@@ -1522,7 +1438,11 @@ function onMessageReceived(messageIdLike, ...args) {
   if (state.autoImageSeen.has(entry)) return;
   state.autoImageSeen.add(entry);
 
-  state.autoImageQueue.push({ epoch: state.autoImageEpoch, messageId, entry, message, sourceSnapshot: captureSource(messageId) });
+  state.autoImageQueue.push({
+    epoch: state.autoImageEpoch, messageId, entry, message,
+    sourceSnapshot: captureSource(messageId), fixedStyle: captureFixedStyle(),
+    imageTemplate: activeImagePromptTemplate(state.settings),
+  });
   scheduleAutoImageDrain();
 }
 
@@ -1587,7 +1507,7 @@ function readPanelSettings() {
 
 function getSettingsFromUi() {
   const next = readPanelSettings();
-  state.settings = settingsWithGenerationConfig(next, { headers: next.headers });
+  state.settings = settingsWithGenerationConfig(next, { headers: next.headers, extraBody: next.extraBody });
   return state.settings;
 }
 
@@ -1717,10 +1637,6 @@ function migratePromptHandlingSettings() {
   if (String(state.settings.retryStatuses || '').trim() === '403,429,500,502,503,504') {
     state.settings.retryStatuses = '429,500,502,503,504';
   }
-  if (String(state.settings.imageSafetyPrefix || '').startsWith('纯SFW安全画面')) {
-    state.settings.imageSafetyPrefix = '';
-    state.settings.normalizeImagePrompt = false;
-  }
 }
 
 function writeSettingsToUi() {
@@ -1744,11 +1660,7 @@ function writeSettingsToUi() {
 
 function loadSettings() {
   const saved = tavern.loadSettings();
-  state.settings = { ...defaultSettings, ...saved };
-  const hasLegacyTemplate = Object.hasOwn(saved, 'promptTemplate');
-  if (hasLegacyTemplate) {
-    state.settings = migrateLegacyPromptTemplate(state.settings, saved.activePromptPreprocessorId);
-  }
+  state.settings = { ...structuredClone(defaultSettings), ...saved };
   state.settings.referenceDefaultStyle = normalizeReferenceStyle(state.settings.referenceDefaultStyle);
   state.settings.referenceCharacters = normalizeReferenceCharacters(state.settings.referenceCharacters);
   state.settings.summaryProfiles = normalizePromptProfiles(state.settings.summaryProfiles);
@@ -1762,7 +1674,7 @@ function loadSettings() {
       for (const entry of profile.prompts) if (entry.content === IMAGE_PROMPT_WORDING_RULES) entry.enabled = false;
     }
   }
-  if (migratePromptProfiles() || hasLegacyTemplate || compositionMigration.changed) {
+  if (migratePromptProfiles() || compositionMigration.changed) {
     tavern.saveSettings(state.settings);
   }
 }
@@ -1771,7 +1683,7 @@ function saveSettings(options = {}) {
   try {
     getSettingsFromUi();
     tavern.saveSettings(state.settings);
-    renderReferenceMatchPreview();
+    state.promptCompositionControls?.inputChanged();
     if (!options.silent) {
       addLog('info', '设置已保存', { settings: state.settings });
       setStatus('设置已保存', 'ok');
@@ -1829,7 +1741,6 @@ function setTestPrompt(value) {
   const input = q('#oair_test_prompt');
   if (!input) return;
   input.value = value;
-  renderReferenceMatchPreview();
   state.promptCompositionControls?.inputChanged();
 }
 
@@ -1838,16 +1749,16 @@ function logTestFailure(error) {
   setStatus(`测试失败：${error.message}`, 'error');
 }
 
-async function runImageTest({ edited = false } = {}) {
-  if (!edited && !state.promptCompositionControls.save()) return;
+async function runImageTest() {
+  if (!state.promptCompositionControls.save()) return;
   if (!saveSettings()) return;
   const input = q('#oair_test_prompt');
-  let prompt = input?.value?.trim() || '';
-  if (!prompt) {
+  let prompt = input.value;
+  if (!prompt.trim()) {
     try {
       const extracted = readTestFloorPrompt();
       prompt = extracted.prompt;
-      if (!edited) setTestPrompt(prompt);
+      setTestPrompt(prompt);
       setStatus(`提示词为空，已从第 ${extracted.messageId} 楼提取`, 'ok');
     } catch (error) {
       logTestFailure(error);
@@ -1855,8 +1766,7 @@ async function runImageTest({ edited = false } = {}) {
     }
   }
   try {
-    const preparedRequest = edited ? state.promptCompositionControls.prepareEditedRequest() : null;
-    await processPromptToImage(prompt, { previewOnly: true, preparedRequest });
+    await processPromptToImage(prompt, { previewOnly: true });
   } catch (error) {
     logTestFailure(error);
   }
@@ -2240,13 +2150,11 @@ async function writeStyleReferenceRecords({ write = [], remove = [] }) {
   for (const record of write) state.referenceImages.set(record.id, record);
   for (const id of remove) state.referenceImages.delete(id);
   renderReferenceLibrary();
-  renderReferenceMatchPreview();
+  refreshFixedStyleControls();
 }
 
-async function saveStyleReference(existing, { name, keywords, enabled, files }) {
+async function saveStyleReference(existing, { name, description, files }) {
   if (!name) throw new Error('请填写风格名称');
-  if (!keywords.length) throw new Error('请至少填写一个触发词');
-  if (!existing && !files.length) throw new Error('请至少选择一张风格图片');
   const images = [];
   for (const file of files) {
     try {
@@ -2263,18 +2171,19 @@ async function saveStyleReference(existing, { name, keywords, enabled, files }) 
     }
   }
   const current = existing ? state.referenceImages.get(existing.id) : null;
-  if (existing && !current) throw new Error('风格参考已删除');
+  if (existing && !current) throw new Error('风格预设已删除');
+  const imageIds = [...(current?.imageIds ?? []), ...images.map(image => image.id)];
+  if (!description && !imageIds.length) throw new Error('请填写风格描述或选择风格图片');
   const group = {
     id: current?.id ?? newId('style'),
-    kind: 'style-group',
+    kind: 'style-preset',
     name,
-    keywords,
-    enabled,
-    imageIds: [...(current?.imageIds ?? []), ...images.map(image => image.id)],
+    description,
+    imageIds,
     createdAt: current?.createdAt ?? Date.now(),
   };
   await writeStyleReferenceRecords({ write: [group, ...images] });
-  setStatus(images.length ? `风格参考已保存，添加了 ${images.length} 张图片` : '风格参考已保存', 'ok');
+  setStatus(images.length ? `风格预设已保存，添加了 ${images.length} 张图片` : '风格预设已保存', 'ok');
 }
 
 async function deleteStyleReference(groupId, imageId = null) {
@@ -2282,9 +2191,10 @@ async function deleteStyleReference(groupId, imageId = null) {
   if (!group) return;
   if (imageId === null) {
     await writeStyleReferenceRecords({ remove: [groupId, ...group.imageIds] });
-    setStatus('风格参考已删除', 'ok');
+    setStatus('风格预设已删除', 'ok');
   } else if (group.imageIds.includes(imageId)) {
     const imageIds = group.imageIds.filter(id => id !== imageId);
+    if (!group.description && !imageIds.length) throw new Error('请先填写风格描述，或删除整个预设');
     await writeStyleReferenceRecords({ write: [{ ...group, imageIds }], remove: [imageId] });
     setStatus('风格图片已删除', 'ok');
   }
@@ -2302,7 +2212,7 @@ async function updateReferenceImageStyle(imageId, styleText) {
   if (!record) throw new Error('参考图已删除');
   if (state.referenceImages.has(imageId)) state.referenceImages.set(imageId, { ...record, style });
   renderReferenceLibrary();
-  renderReferenceMatchPreview();
+  state.promptCompositionControls?.inputChanged();
   setStatus('角色预设已保存', 'ok');
 }
 
@@ -2312,7 +2222,7 @@ async function removeReferenceImage(imageId) {
   await deleteReferenceImageRecord(imageId);
   state.referenceImages.delete(imageId);
   renderReferenceLibrary();
-  renderReferenceMatchPreview();
+  state.promptCompositionControls?.inputChanged();
   setStatus('参考图已删除', 'ok');
   addLog('info', '参考图已删除', { imageId, characterId: record.characterId, fileName: record.fileName });
 }
@@ -2353,16 +2263,16 @@ function buildReferenceExport(characterIds = null) {
     .map(({ thumbnailDataUrl, ...item }) => ({ ...item, style: normalizeReferenceStyle(item.style) }));
   const payload = {
     type: 'oair-image2-character-reference-library',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     characters,
     images,
   };
   if (!allowed) {
-    payload.styleReferences = getStyleReferenceGroups().map(group => {
-      const { id, name, keywords, enabled, createdAt } = group;
+    payload.stylePresets = getStyleReferenceGroups().map(group => {
+      const { id, name, description, createdAt } = group;
       const images = imagesForStyleReference(group).map(({ thumbnailDataUrl, kind, ...image }) => image);
-      return { id, name, keywords, enabled, createdAt, images };
+      return { id, name, description, createdAt, images };
     });
   }
   return payload;
@@ -2374,8 +2284,8 @@ function exportReferenceLibrary(characterId = null) {
     ? payload.characters[0]?.name?.replace(/[\\/:*?"<>|]/g, '_') || 'character'
     : 'all';
   downloadTextFile(`st-image-hub-reference-${label}.json`, JSON.stringify(payload, null, 2));
-  const styles = payload.styleReferences?.length;
-  setStatus(`已导出 ${payload.characters.length} 个角色、${payload.images.length} 张角色图${styles ? `、${styles} 条风格参考` : ''}`, 'ok');
+  const styles = payload.stylePresets?.length;
+  setStatus(`已导出 ${payload.characters.length} 个角色、${payload.images.length} 张角色图${styles ? `、${styles} 个风格预设` : ''}`, 'ok');
   addLog('info', '参考图库已导出', {
     characters: payload.characters.map(item => item.name),
     imageCount: payload.images.length,
@@ -2447,21 +2357,15 @@ async function importReferenceLibrary(file) {
   }
   const imageCount = records.length;
   let styleCount = 0;
-  for (const source of Array.isArray(payload.styleReferences) ? payload.styleReferences : []) {
-    if (!Array.isArray(source?.images)) continue;
+  for (const source of Array.isArray(payload.stylePresets) ? payload.stylePresets : []) {
     const name = String(source?.name ?? '').trim();
-    const keywords = splitReferenceTerms(source?.keywords);
-    if (!name || !keywords.length) continue;
-    const imageIds = [];
+    const description = String(source?.description ?? '').trim();
+    if (!name) continue;
+    const images = (Array.isArray(source.images) ? source.images : []).map(readImage).filter(Boolean);
+    if (!description && !images.length) continue;
     const id = reserveId(source.id, 'style');
-    for (const entry of source.images) {
-      const image = readImage(entry);
-      if (!image) continue;
-      records.push({ ...image, kind: 'style-image' });
-      imageIds.push(image.id);
-    }
-    records.push({
-      id, name, keywords, imageIds, kind: 'style-group', enabled: source.enabled !== false,
+    records.push(...images.map(image => ({ ...image, kind: 'style-image' })), {
+      id, name, description, imageIds: images.map(image => image.id), kind: 'style-preset',
       createdAt: Number(source.createdAt) || Date.now(),
     });
     styleCount += 1;
@@ -2475,7 +2379,7 @@ async function importReferenceLibrary(file) {
   state.settings.referenceCharacters = [...currentCharacters, ...importedCharacters];
   persistReferenceSettings();
   await refreshReferenceImages();
-  setStatus(`已导入 ${importedCharacters.length} 个角色、${imageCount} 张角色图${styleCount ? `、${styleCount} 条风格参考` : ''}`, 'ok');
+  setStatus(`已导入 ${importedCharacters.length} 个角色、${imageCount} 张角色图${styleCount ? `、${styleCount} 个风格预设` : ''}`, 'ok');
   addLog('info', '参考图库导入完成', {
     characters: importedCharacters.map(item => item.name),
     imageCount,
@@ -3091,32 +2995,41 @@ function renderStyleReferenceEditor(existing = null) {
   const form = q('#oair_style_reference_editor').content.firstElementChild.cloneNode(true);
   const fields = form.querySelector('fieldset');
   const name = form.elements.namedItem('name');
-  const keywords = form.elements.namedItem('keywords');
+  const description = form.elements.namedItem('description');
   const image = form.elements.namedItem('image');
-  const enabled = form.elements.namedItem('enabled');
   const pickImage = form.querySelector('[data-style-reference-pick]');
   const selection = form.querySelector('[data-style-reference-selection]');
   const remove = form.querySelector('[data-style-reference-remove]');
+  const pastedImages = [];
+  const selectedFiles = () => [...Array.from(image.files), ...pastedImages];
+  const showSelection = () => {
+    const files = selectedFiles();
+    selection.textContent = files.length > 1
+      ? `已选择 ${files.length} 张图片`
+      : files[0]?.name ?? '可粘贴剪贴板中的图片';
+  };
   pickImage.addEventListener('click', () => image.click());
-  image.addEventListener('change', () => {
-    selection.textContent = image.files.length > 1
-      ? `已选择 ${image.files.length} 张图片`
-      : image.files[0]?.name ?? (existing ? '' : '未选择图片');
+  image.addEventListener('change', showSelection);
+  form.addEventListener('paste', event => {
+    if (fields.disabled) return;
+    const files = Array.from(event.clipboardData?.files ?? []).filter(file => file.type.startsWith('image/'));
+    if (!files.length) return;
+    event.preventDefault();
+    pastedImages.push(...files);
+    showSelection();
   });
   if (existing) {
     name.value = existing.name;
-    keywords.value = existing.keywords.join(', ');
-    enabled.checked = existing.enabled;
+    description.value = existing.description;
     pickImage.textContent = '追加风格图片';
-    selection.textContent = '';
     remove.hidden = false;
     remove.addEventListener('click', async () => {
-      if (!(state.uiWindow || W).confirm(`删除风格参考“${existing.name}”及其图片？`)) return;
+      if (!(state.uiWindow || W).confirm(`删除风格预设“${existing.name}”及其图片？`)) return;
       fields.disabled = true;
       try {
         await deleteStyleReference(existing.id);
       } catch (error) {
-        setStatus(`删除风格参考失败：${error.message}`, 'error');
+        setStatus(`删除风格预设失败：${error.message}`, 'error');
       } finally {
         fields.disabled = false;
       }
@@ -3148,18 +3061,12 @@ function renderStyleReferenceEditor(existing = null) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (fields.disabled) return;
-    const files = Array.from(image.files);
-    if (!existing && !files.length) {
-      selection.textContent = '请至少选择一张风格图片';
-      pickImage.focus();
-      return;
-    }
+    const files = selectedFiles();
     fields.disabled = true;
     try {
       await saveStyleReference(existing, {
         name: name.value.trim(),
-        keywords: splitReferenceTerms(keywords.value),
-        enabled: enabled.checked,
+        description: description.value.trim(),
         files,
       });
       if (!existing) {
@@ -3168,12 +3075,43 @@ function renderStyleReferenceEditor(existing = null) {
         details.querySelector('summary').focus();
       }
     } catch (error) {
-      setStatus(`保存风格参考失败：${error.message}`, 'error');
+      setStatus(`保存风格预设失败：${error.message}`, 'error');
     } finally {
       fields.disabled = false;
     }
   });
   return form;
+}
+
+function refreshFixedStyleControls() {
+  const select = q('#oair_fixed_style');
+  const context = SillyTavern.getContext();
+  const selected = selectedStylePreset(context);
+  const none = makeEl('option');
+  none.value = '';
+  none.textContent = '无固定画风';
+  const options = getStyleReferenceGroups().map(preset => {
+    const option = makeEl('option');
+    option.value = preset.id;
+    option.textContent = preset.name;
+    return option;
+  });
+  select.replaceChildren(none, ...options);
+  select.disabled = !context.chatId;
+  select.value = selected?.id ?? '';
+  state.promptCompositionControls?.inputChanged();
+}
+
+function updateFixedStyleSelection(event) {
+  const context = SillyTavern.getContext();
+  if (!context.chatId) return;
+  const id = event.currentTarget.value;
+  if (id) context.chatMetadata.stImageHubStylePresetId = id;
+  else delete context.chatMetadata.stImageHubStylePresetId;
+  refreshFixedStyleControls();
+  context.saveMetadata().catch(error => {
+    setStatus(`保存聊天固定风格失败：${error.message}`, 'error');
+  });
 }
 
 function renderReferenceLibrary() {
@@ -3261,7 +3199,7 @@ function renderReferenceCharacters() {
     styleFields.className = 'oair-grid-2';
     const styleField = makeEl('label');
     styleField.className = 'oair-field oair-reference-style-field';
-    styleField.textContent = '出图角色预设';
+    styleField.textContent = '该角色的参考图预设';
     const styleSelect = makeEl('select');
     const styles = [null, ...new Set(['', ...groups.keys()])];
     if (!styles.includes(character.referenceStyle)) styles.push(character.referenceStyle);
@@ -3283,7 +3221,7 @@ function renderReferenceCharacters() {
 
     const uploadField = makeEl('label');
     uploadField.className = 'oair-field oair-reference-style-field';
-    uploadField.textContent = '本次上传的角色预设';
+    uploadField.textContent = '上传到参考图预设';
     const uploadStyle = makeEl('input');
     uploadStyle.type = 'text';
     uploadStyle.placeholder = '留空为默认';
@@ -3330,44 +3268,6 @@ function renderReferenceCharacters() {
   }
 }
 
-function renderReferenceMatchPreview() {
-  const output = q('#oair_reference_match_preview');
-  if (!output) return;
-  const prompt = q('#oair_test_prompt')?.value || '';
-  if (!prompt.trim()) {
-    output.textContent = '在「生图测试」填入生图描述，即可查看匹配结果和将要发送的图片。';
-    return;
-  }
-  const context = resolveReferenceContext(prompt);
-  let request;
-  try {
-    request = buildImageRequest(prompt, context, { preview: true });
-  } catch (error) {
-    output.textContent = `无法预览参考图：${error.message}`;
-    return;
-  }
-  const attached = request.referenceContext.images;
-  const describeAttachment = image => {
-    const index = attached.findIndex(item => item.id === image.id);
-    return index < 0 ? `${image.fileName}（未发送）` : `图${index + 1} ${image.fileName}`;
-  };
-  const lines = context.matches.map(({ id, name, style, imageCount }) => {
-    const title = `角色参考 · ${name} · ${referenceStyleLabel(style)}`;
-    if (!imageCount) return `${title} · 无匹配图`;
-    const files = context.images.filter(image => image.characterId === id).map(describeAttachment);
-    return `${title} · ${imageCount} 张（${files.join('、')}）`;
-  });
-  const styleImages = context.images.filter(image => image.kind === 'style');
-  if (styleImages.length) {
-    const { name, matchedTerm } = styleImages[0];
-    lines.push(`风格参考 · ${name} · 命中“${matchedTerm}” · ${styleImages.map(describeAttachment).join('、')}`);
-  }
-  if (!context.images.length) lines.push('本次使用文生图。');
-  else if (!attached.length) lines.push('额外请求体覆盖了多模态消息，本次不发送匹配到的参考图。');
-  else if (attached.length < context.images.length) lines.push('当前后端配置只发送一张参考图。');
-  output.textContent = lines.join('\n');
-}
-
 function switchPanelTab(tabName) {
   state.activeTab = tabName;
   if (!generatedGallery) generatedGallery = createGallery(state.panel, { openLightbox: openImageLightbox, setStatus });
@@ -3384,7 +3284,6 @@ function switchPanelTab(tabName) {
   });
   if (state.activeTab === 'references') {
     renderReferenceLibrary();
-    renderReferenceMatchPreview();
   }
 }
 
@@ -3739,7 +3638,7 @@ function makeUi() {
       tavern.saveSettings(next);
       state.settings = next;
       writeSettingsToUi();
-      renderReferenceMatchPreview();
+      state.promptCompositionControls?.inputChanged();
     },
     download: downloadTextFile,
     setStatus,
@@ -3749,17 +3648,16 @@ function makeUi() {
     getSettings: () => state.settings,
     readSettings: readPanelSettings,
     saveSelection: selection => {
-      const next = { ...readPanelSettings(), ...selection };
-      next.mainPrompt = composePrompt(activePromptProfile(next, 'main'), { expandVariables: false }).text;
+      const next = { ...state.settings, ...selection };
+      next.mainPrompt = composePrompt(activePromptProfile(next)).text;
       tavern.saveSettings(next);
       state.settings = next;
     },
     previewRequest: settings => {
-      const text = q('#oair_test_prompt').value.trim();
-      const prompt = text || readTestFloorPrompt({ silent: true, extractionRegex: settings.extractionRegex }).prompt;
+      const text = q('#oair_test_prompt').value;
+      const prompt = text.trim() ? text : readTestFloorPrompt({ silent: true, extractionRegex: settings.extractionRegex }).prompt;
       return buildImageRequest(prompt, resolveReferenceContext(prompt, settings), { settings, preview: true });
     },
-    buildEditedRequest: (prompt, references, settings, finalPromptOverride) => buildImageRequest(prompt, references, { settings, finalPromptOverride }),
     submittedText: submittedImageRequestText,
     createId: () => newId('composition'),
     download: downloadTextFile,
@@ -3776,7 +3674,6 @@ function makeUi() {
   resetSteps();
   renderLogs();
   renderReferenceLibrary();
-  renderReferenceMatchPreview();
   bindPromptProfileEditor();
   bindProfilePreview();
 
@@ -3790,7 +3687,7 @@ function makeUi() {
     button.addEventListener('click', handler);
     state.disposers.push(() => button.removeEventListener('click', handler));
   });
-  bindDom('#oair_test_prompt', 'input', renderReferenceMatchPreview);
+  bindDom('#oair_fixed_style', 'change', updateFixedStyleSelection);
   bindDom('#oair_btn_save_reference_settings', 'click', saveSettings);
   bindDom('#oair_btn_add_reference_character', 'click', createReferenceCharacter);
   bindDom('#oair_reference_new_name', 'keydown', event => {
@@ -3808,7 +3705,7 @@ function makeUi() {
     });
   });
   bindDom('#oair_btn_test', 'click', () => runWithButtonBusy('#oair_btn_test', '生成中...', runImageTest));
-  bindDom('#oair_composition_generate_edited', 'click', () => runWithButtonBusy('#oair_composition_generate_edited', '生成中...', () => runImageTest({ edited: true })));
+
   bindDom('#oair_btn_context_prompt', 'click', () => runWithButtonBusy('#oair_btn_context_prompt', '整理中...', runContextPromptOnly));
   bindDom('#oair_btn_extract_prompt', 'click', () => runWithButtonBusy('#oair_btn_extract_prompt', '提取中...', runExtractPromptFromMessage));
   const clearTestInputs = () => {
@@ -3868,7 +3765,7 @@ export async function init() {
     }
   };
   for (const event of [tavernEvents.MESSAGE_RECEIVED, tavernEvents.MESSAGE_EDITED, tavernEvents.MESSAGE_UPDATED,
-    tavernEvents.MESSAGE_SWIPED, tavernEvents.MESSAGE_DELETED, tavernEvents.CHAT_CHANGED]) {
+    tavernEvents.MESSAGE_SWIPED, tavernEvents.MESSAGE_DELETED]) {
     if (event) bindEvent(event, refreshFloorPreview);
   }
   const clearInjection = () => tavern.uninjectPrompts([INJECT_ID]);
@@ -3877,7 +3774,7 @@ export async function init() {
   bindEvent(tavernEvents.CHAT_CHANGED, () => {
     clearAutoImageQueue();
     clearInjection();
-    state.promptCompositionControls?.inputChanged();
+    refreshFixedStyleControls();
   });
   const onPageHide = () => destroy('pagehide');
   window.addEventListener('pagehide', onPageHide, { once: true });
@@ -3893,7 +3790,7 @@ export async function init() {
     listImages,
     async generate({ prompt }) {
       if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('绘图提示词必须为非空字符串');
-      const result = await processPromptToImage(prompt.trim(), { previewOnly: true });
+      const result = await processPromptToImage(prompt, { previewOnly: true });
       return result.records;
     },
   };

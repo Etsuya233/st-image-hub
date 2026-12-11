@@ -325,8 +325,6 @@
 .oair-reference-image-meta { min-height:34px; white-space:pre-line; overflow-wrap:anywhere; color:rgba(233,238,245,.68); font-size:11px; line-height:1.4; }
 .oair-reference-image-style { display:grid; gap:6px; }
 .oair-reference-image-style .oair-btn { flex:1; padding:4px; font-size:11px; }
-#oair_reference_match_preview { white-space:pre-line; overflow-wrap:anywhere; }
-#oair_reference_match_preview { padding:8px; border-radius:5px; background:rgba(25,38,52,.72); color:#b9ddfa; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
 @media (max-width: 620px) {
   .oair-grid-2, .oair-grid-3 { grid-template-columns: 1fr; }
 }
@@ -382,13 +380,14 @@
 .oair-composition-add > .oair-field { flex:1 1 180px; }
 .oair-composition-preview { display:grid; gap:10px; padding-top:12px; border-top:1px solid rgba(155,220,255,.2); }
 .oair-composition-preview summary { cursor:pointer; color:#9bdcff; line-height:1.6; }
-.oair-composition-step { margin:6px 0; border-left:2px solid rgba(155,220,255,.3); padding:4px 8px; }
-.oair-composition-text, .oair-composition-step pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:360px; overflow:auto; padding:10px; border-radius:5px; background:rgba(0,0,0,.28); color:#dbe7f4; font:12px/1.6 ui-monospace,Consolas,monospace; }
-.oair-composition-source { display:inline; padding:0; border:0; border-radius:2px; background:transparent; color:inherit; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; text-align:left; cursor:pointer; }
-.oair-composition-source:hover, .oair-composition-source:focus-visible { background:rgba(155,220,255,.13); outline:1px solid rgba(155,220,255,.5); }
-#oair_composition_hint { white-space:pre-line; }
-#oair_composition_hint[data-tone="warning"] { color:#f5d99b; }
-#oair_composition_editor[hidden], #oair_prompt_summary[hidden], #oair_prompt_image_test[hidden], #oair_composition_main_preview[hidden], #oair_composition_image_preview[hidden], #oair_composition_edit_panel[hidden] { display:none; }
+.oair-composition-text { white-space:pre-wrap; overflow-wrap:anywhere; max-height:360px; overflow:auto; padding:10px; border-radius:5px; background:rgba(0,0,0,.28); color:#dbe7f4; font:12px/1.6 ui-monospace,Consolas,monospace; }
+#oair_composition_editor[hidden], #oair_prompt_summary[hidden], #oair_prompt_image_test[hidden], #oair_composition_main_preview[hidden], #oair_composition_image_preview[hidden], #oair_image_template_editor[hidden], #oair_composition_entries[hidden], #oair_composition_add_field[hidden], #oair_composition_add[hidden] { display:none; }
+#oair_image_template_editor { display:grid; gap:6px; }
+#oair_composition_images { display:grid; gap:6px; margin:0; padding-inline-start:3.25em; }
+#oair_composition_images:empty, #oair_composition_hint:empty { display:none; }
+#oair_composition_images li { padding-inline-start:4px; overflow-wrap:anywhere; }
+#oair_composition_images li::marker { content:"图" counter(list-item) " · "; color:#9bdcff; }
+#oair_composition_images img { width:48px; height:48px; object-fit:contain; vertical-align:middle; margin-inline-end:8px; border-radius:4px; }
 /* 预设预览：只看当前楼层组装出来的消息 */
 .oair-profile-preview { display:grid; gap:8px; padding:10px; border:1px solid rgba(255,255,255,.13); border-radius:6px; background:rgba(0,0,0,.24); }
 .oair-profile-preview[hidden] { display:none; }

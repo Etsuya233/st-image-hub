@@ -12,12 +12,15 @@ function fixture({ matchedImages = [] } = {}) {
   const timers = new Map();
   const requests = [];
   const pending = [];
+  const requestTemplates = [];
   const saved = [];
   const writes = [];
   const fallbackCalls = [];
   let nextTimer = 0;
   let chat = [];
   let chatId = 'A';
+  let fixedStyle = null;
+  let template = { id: 'first-template' };
   const state = {
     settings: { enabled: true, processAssistantMessages: true, appendImageToMessage: true, serviceUrl: 'mock' },
     autoImageQueue: [], activeAutoImage: null, autoImageDrainTimer: null, autoImageEpoch: 0, autoImageSeen: new WeakSet(), currentRun: null,
@@ -40,16 +43,19 @@ function fixture({ matchedImages = [] } = {}) {
     clip: text => text,
     setTimeout: callback => (timers.set(++nextTimer, callback), nextTimer),
     clearTimeout: id => timers.delete(id),
+    captureFixedStyle: () => fixedStyle,
+    activeImagePromptTemplate: () => template,
     resolveReferenceContext: () => ({ matches: [], characters: [], images: matchedImages }),
     collectImageUrls: data => [{ url: data.url }],
     saveGeneratedImage: async (url, { source, references }) => {
       saved.push([url, source.chat.id]);
       return { imagePath: url, references };
     },
-    callImageApi: prompt => {
+    callImageApi: (prompt, references, imageTemplate) => {
       requests.push(prompt);
+      requestTemplates.push(imageTemplate?.id);
       return new Promise((resolve, reject) => pending.push({
-        finish: (images = []) => resolve({ data: { url: `/${prompt}.png` }, request: { body: { prompt }, referenceContext: { characters: [], images } } }),
+        finish: (images = []) => resolve({ data: { url: `/${prompt}.png` }, request: { body: { prompt }, referenceContext: { characters: [], images }, composition: { profile: imageTemplate ?? template } } }),
         fail: () => reject(new Error('mock failure')),
       }));
     },
@@ -74,7 +80,7 @@ function fixture({ matchedImages = [] } = {}) {
     return context.onMessageReceived(chat.length - 1);
   }
   return {
-    state, requests, saved, writes, fallbackCalls, tick, receive, pending, context,
+    state, requests, requestTemplates, saved, writes, fallbackCalls, tick, receive, pending, context,
     switchChat(id) {
       chatId = id;
       const old = chat;
@@ -83,6 +89,8 @@ function fixture({ matchedImages = [] } = {}) {
       return old;
     },
     restore(old) { chatId = 'A'; chat = old; context.clearAutoImageQueue(); },
+    selectStyle(style) { fixedStyle = style; },
+    selectTemplate(value) { template = value; },
     swipe(index) { chat[index].swipe_id++; },
     replace(index, replacement) { chat[index] = replacement; },
   };
@@ -128,6 +136,33 @@ test('事件立即返回，生图串行，两个回复的图片各自写回', as
   f.pending.shift().finish();
   await f.tick();
   assert.deepEqual(f.writes.map(([, id]) => id), [0, 1]);
+});
+
+test('排队时固定风格和模板随任务保存，未设置风格也会保留', async () => {
+  const f = fixture();
+  const style = { name: '水墨', description: '留白与晕染', images: [] };
+  const template = { id: 'new-template' };
+  const resolvedStyles = [];
+  f.context.resolveReferenceContext = (prompt, settings, fixedStyle) => {
+    resolvedStyles.push(fixedStyle);
+    return { matches: [], characters: [], images: [] };
+  };
+  f.receive('pic:first');
+  f.selectStyle(style);
+  f.selectTemplate(template);
+  f.receive('pic:second');
+  f.selectStyle(null);
+  f.selectTemplate({ id: 'later-template' });
+  assert.equal(f.state.autoImageQueue[0].imageTemplate.id, 'first-template');
+  assert.equal(f.state.autoImageQueue[1].imageTemplate, template);
+  await f.tick();
+  f.pending.shift().finish();
+  await f.tick();
+  await f.tick();
+  assert.deepEqual(resolvedStyles, [null, style]);
+  assert.deepEqual(f.requestTemplates, ['first-template', 'new-template']);
+  f.pending.shift().finish();
+  await f.tick();
 });
 
 test('换聊天清空等待任务，切回后已发出的图片仍只存图库', async () => {

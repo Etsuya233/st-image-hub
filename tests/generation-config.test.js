@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { defaultSettings, DEFAULT_PREPROCESSOR } from '../src/defaults.js';
+import { defaultSettings } from '../src/defaults.js';
 import {
   GENERATION_FIELDS, generationConfigFile, readGenerationConfig,
-  settingsWithGenerationConfig, imageRequestHeaders,
+  settingsWithGenerationConfig, imageRequestHeaders, parseImageExtraBody,
 } from '../src/generation-config.js';
 
 const settings = () => ({ ...structuredClone(defaultSettings),
@@ -45,51 +45,52 @@ test('不含密钥的导出省略整个凭据字段，导入保留本机凭据�
   assert.deepEqual(cleared.headers, []);
 });
 
-test('生图配置携带 Prompt 前处理预设，旧版文件保留本机预设和选择', () => {
-  const preset = { id: 'anime', name: 'Anime', template: 'Line 1\n{{prompt}} — $&' };
-  const current = { ...settings(), promptPreprocessorPresets: [preset], activePromptPreprocessorId: preset.id };
+test('生图配置只携带自定义模板和活动 ID，部分配置保留本机模板', () => {
+  const template = { id: 'anime', name: 'Anime', template: '  Line 1\r\n{{prompt}} — $&  ' };
+  const current = { ...settings(), imagePromptTemplates: [template], activeImagePromptTemplateId: template.id };
   const file = generationConfigFile(current, false);
   const config = readGenerationConfig(JSON.stringify(file));
   const restored = settingsWithGenerationConfig(settings(), config);
-  assert.deepEqual(restored.promptPreprocessorPresets, [preset]);
-  assert.equal(restored.activePromptPreprocessorId, preset.id);
+  assert.deepEqual(restored.imagePromptTemplates, [template]);
+  assert.equal(restored.activeImagePromptTemplateId, template.id);
 
-  delete file.config.promptPreprocessorPresets;
-  delete file.config.activePromptPreprocessorId;
-  const legacy = settingsWithGenerationConfig(current, readGenerationConfig(JSON.stringify(file)));
-  assert.deepEqual(legacy.promptPreprocessorPresets, [preset]);
-  assert.equal(legacy.activePromptPreprocessorId, preset.id);
+  delete file.config.imagePromptTemplates;
+  delete file.config.activeImagePromptTemplateId;
+  const partial = settingsWithGenerationConfig(current, readGenerationConfig(JSON.stringify(file)));
+  assert.deepEqual(partial.imagePromptTemplates, [template]);
+  assert.equal(partial.activeImagePromptTemplateId, template.id);
+  assert.deepEqual(generationConfigFile(settings(), false).config.imagePromptTemplates, []);
 });
 
-test('导入拒绝无效的前处理预设和不存在的活动 ID', () => {
+test('导入拒绝无效模板、保留 ID 和不存在的活动 ID', () => {
   const current = settings();
-  const preset = { id: 'anime', name: 'Anime', template: '{{prompt}}' };
-  for (const presets of [[{ ...preset, id: '' }], [preset, preset], [{ ...preset, name: ' ' }], [{ ...preset, template: ' ' }]]) {
-    assert.throws(() => settingsWithGenerationConfig(current, { promptPreprocessorPresets: presets }));
+  const template = { id: 'anime', name: 'Anime', template: '{{prompt}}' };
+  for (const templates of [[{ ...template, id: '' }], [template, template], [{ ...template, name: ' ' }], [{ ...template, template: [] }], [{ ...template, id: 'default' }]]) {
+    assert.throws(() => settingsWithGenerationConfig(current, { imagePromptTemplates: templates }));
   }
   assert.throws(() => settingsWithGenerationConfig(current, {
-    promptPreprocessorPresets: [preset], activePromptPreprocessorId: 'missing',
+    imagePromptTemplates: [template], activeImagePromptTemplateId: 'missing',
   }));
+  assert.throws(() => settingsWithGenerationConfig(current, { activeImagePromptTemplateId: 'missing' }));
+  assert.equal(settingsWithGenerationConfig({ ...current, imagePromptTemplates: [template] }, { activeImagePromptTemplateId: template.id }).activeImagePromptTemplateId, template.id);
 });
 
-test('迁移旧版固定模板，保留已选预设；导出和再次加载都不会叠加模板', () => {
-  const custom = { id: 'custom', name: '测试', template: '墨线：{{prompt}}' };
-  const legacy = { promptTemplate: '旧指令 {{prompt}}', activePromptPreprocessorId: custom.id, promptPreprocessorPresets: [custom] };
-  const file = generationConfigFile(settings(), false);
-  const merged = settingsWithGenerationConfig(settings(), readGenerationConfig(JSON.stringify({ ...file, config: legacy })));
-  assert.equal(merged.activePromptPreprocessorId, custom.id);
-  assert.deepEqual(merged.promptPreprocessorPresets.map(p => p.template), [custom.template, DEFAULT_PREPROCESSOR.template, legacy.promptTemplate]);
-  assert.ok(!Object.hasOwn(merged, 'promptTemplate'));
-  assert.ok(!Object.hasOwn(generationConfigFile(merged, false).config, 'promptTemplate'));
-  const olderFile = { promptTemplate: legacy.promptTemplate };
-  const imported = settingsWithGenerationConfig(merged, olderFile);
-  assert.deepEqual(imported.promptPreprocessorPresets, merged.promptPreprocessorPresets);
-  assert.equal(imported.promptPreprocessorPresets.find(p => p.id === imported.activePromptPreprocessorId).template, legacy.promptTemplate);
-  assert.equal(settingsWithGenerationConfig(merged, { promptTemplate: '' }).activePromptPreprocessorId, '');
-  assert.equal(settingsWithGenerationConfig(merged, { promptTemplate: DEFAULT_PREPROCESSOR.template }).activePromptPreprocessorId, DEFAULT_PREPROCESSOR.id);
-  assert.throws(() => settingsWithGenerationConfig(merged, { promptTemplate: [] }));
-  const deleted = settingsWithGenerationConfig(merged, { activePromptPreprocessorId: '', promptPreprocessorPresets: [] });
-  assert.deepEqual(settingsWithGenerationConfig(settings(), generationConfigFile(deleted, false).config).promptPreprocessorPresets, []);
+test('配置不读取旧模板、旧组合和额外请求体提示词覆盖', () => {
+  const current = settings();
+  const file = generationConfigFile(current, false);
+  for (const [key, value] of Object.entries({
+    promptTemplate: '旧指令 {{prompt}}', promptPreprocessorPresets: [], activePromptPreprocessorId: '',
+    referencePromptTemplate: '参考 {{prompt}}', imagePromptProfiles: [], activeImagePromptProfileId: 'image-default',
+    normalizeImagePrompt: true, maxImagePromptChars: 100, imageSafetyPrefix: '前缀', allowPromptOverride: true,
+  })) {
+    assert.equal(Object.hasOwn(file.config, key), false);
+    assert.throws(() => settingsWithGenerationConfig(current, { [key]: value }), /不支持的配置字段/);
+  }
+  for (const extraBody of ['{"prompt":null}', '{"messages":[] }']) {
+    assert.throws(() => settingsWithGenerationConfig(current, { extraBody }), /不能包含 prompt 或 messages/);
+    assert.throws(() => generationConfigFile({ ...current, extraBody }, false), /不能包含 prompt 或 messages/);
+  }
+  assert.deepEqual(parseImageExtraBody('{"nested":{"prompt":"metadata"}}'), { nested: { prompt: 'metadata' } });
 });
 
 test('文件类型、版本和所有字段完整校验，失败不修改当前配置', () => {
@@ -146,12 +147,9 @@ test('设置与请求日志隐藏全部自定义头，任意名称的凭据均�
 });
 test('实际请求组装使用自定义鉴权和参考图，multipart 正文保留文件', async () => {
   const current = settings();
-  delete current.imagePromptProfiles;
   current.headers = [{ name: 'authorization', value: 'Custom live-test' }];
   const context = vm.createContext({
-    state: { settings: current }, imagePromptComposition, structuredClone, imageRequestHeaders, FormData,
-    normalizeImagePromptForBackend: prompt => ({ backendPrompt: prompt }),
-    parseJsonLoose: text => text ? JSON.parse(text) : {},
+    state: { settings: current }, imagePromptComposition, parseImageExtraBody, imageRequestHeaders, FormData,
     dataUrlToBlob: () => new Blob(['test-image'], { type: 'image/png' }),
     referenceFileName: filename => filename,
   });
@@ -173,14 +171,10 @@ test('实际请求组装使用自定义鉴权和参考图，multipart 正文保�
 
 test('按实际附件顺序标注角色，多张参考图使用 multipart 数组字段上传', async () => {
   const current = settings();
-  delete current.imagePromptProfiles;
   current.referenceRequestMode = 'auto';
   current.referenceServiceUrl = 'https://api.openai.com/v1/images/edits';
-  current.referencePromptTemplate = '参考角色：{{characters}}，共 {{reference_count}} 张。\n{{prompt}}';
   const context = vm.createContext({
-    state: { settings: current }, imagePromptComposition, structuredClone, imageRequestHeaders, FormData,
-    normalizeImagePromptForBackend: prompt => ({ backendPrompt: prompt }),
-    parseJsonLoose: text => text ? JSON.parse(text) : {},
+    state: { settings: current }, imagePromptComposition, parseImageExtraBody, imageRequestHeaders, FormData,
     dataUrlToBlob: dataUrl => new Blob([dataUrl], { type: 'image/png' }),
     referenceFileName: filename => filename,
   });
@@ -202,17 +196,14 @@ test('按实际附件顺序标注角色，多张参考图使用 multipart 数组
   assert.deepEqual(await Promise.all(images.map(image => image.text())), ['first-image', 'second-image', 'third-image']);
   const prompt = form.get('prompt').replaceAll('\r\n', '\n');
   assert.match(prompt, /图1：秋元悦也\n图2：秋元悦也\n图3：方亦楷/);
-  assert.ok(prompt.endsWith('参考角色：秋元悦也、方亦楷，共 3 张。\n' + DEFAULT_PREPROCESSOR.template.replace('{{prompt}}', 'draw')));
+  assert.equal(prompt, request.finalPrompt);
+  assert.match(prompt, /<画面描述>\ndraw\n<\/画面描述>/);
 });
 
 test('多模态和 JSON 参考图编号一致，JSON 单值字段只标注实际发送的图', () => {
   const current = settings();
-  delete current.imagePromptProfiles;
-  current.activePromptPreprocessorId = '';
   const context = vm.createContext({
-    state: { settings: current }, imagePromptComposition, structuredClone, imageRequestHeaders,
-    normalizeImagePromptForBackend: prompt => ({ backendPrompt: prompt }),
-    parseJsonLoose: () => ({}),
+    state: { settings: current }, imagePromptComposition, parseImageExtraBody, imageRequestHeaders,
   });
   vm.runInContext(requestCode, context);
   const build = () => vm.runInContext(`buildImageRequest("draw", {
@@ -232,7 +223,6 @@ test('多模态和 JSON 参考图编号一致，JSON 单值字段只标注实际
   assert.deepEqual(content.slice(1).map(part => part.image_url.url), ['first-image', 'second-image']);
 
   current.referenceRequestMode = 'json-reference';
-  current.referencePromptTemplate = '{{characters}}｜{{reference_count}}｜{{reference_notes}}\n{{prompt}}';
   const array = JSON.parse(build().fetchBody);
   assert.deepEqual(array.images, ['first-image', 'second-image']);
   assert.match(array.prompt, /图1：秋元悦也\n图2：方亦楷/);
@@ -243,7 +233,30 @@ test('多模态和 JSON 参考图编号一致，JSON 单值字段只标注实际
   assert.equal(body.reference_image, 'first-image');
   assert.deepEqual(body.reference_characters, ['秋元悦也']);
   assert.match(body.prompt, /图1：秋元悦也/);
-  assert.match(body.prompt, /秋元悦也｜1｜秋元悦也：短袖\ndraw$/);
-  assert.doesNotMatch(body.prompt, /图2|方亦楷|长袖/);
+  assert.match(body.prompt, /<画面描述>\ndraw\n<\/画面描述>/);
+  assert.doesNotMatch(body.prompt, /图2|方亦楷/);
   assert.equal(single.referenceContext.images.length, 1);
+});
+
+test('请求组装使用选中模板原文处理各输入，禁止额外请求体绕过模板', () => {
+  const current = settings();
+  current.activeImagePromptTemplateId = 'custom';
+  current.imagePromptTemplates = [{
+    id: 'custom', name: '自定义', template: '  {{prompt}}\n{{style}}\n{{style_refs}}\n{{character_refs}}  ',
+  }];
+  const context = vm.createContext({ state: { settings: current }, imagePromptComposition, parseImageExtraBody, imageRequestHeaders });
+  vm.runInContext(requestCode, context);
+  const request = () => vm.runInContext(`buildImageRequest(" {{style}} ", {
+    styleDescription: "淡彩画风", characters: [],
+    images: [{ kind: "style", name: "淡彩水彩", dataUrl: "first-image" }],
+  })`, context);
+  const expected = '   {{style}} \n淡彩画风\n图1：淡彩水彩\n  ';
+  current.referenceRequestMode = 'json-reference';
+  assert.equal(JSON.parse(request().fetchBody).prompt, expected);
+  current.referenceRequestMode = 'chat-multimodal';
+  assert.equal(JSON.parse(request().fetchBody).messages[0].content[0].text, expected);
+  for (const extraBody of ['{"prompt":"绕过"}', '{"messages":[]}']) {
+    current.extraBody = extraBody;
+    assert.throws(request, /不能包含 prompt 或 messages/);
+  }
 });

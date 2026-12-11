@@ -123,37 +123,27 @@ export function createDefaultProfileFor(basedOn) {
   return null;
 }
 
-export const DEFAULT_REFERENCE_PROMPT_TEMPLATE = [
-  '请根据以下绘图要求生成一张新图片，并严格参考随请求附带的角色参考图。',
-  '需要保持参考角色的脸部特征、发型、发色、体型轮廓和核心服装识别点一致，但动作、表情、镜头、场景与光线服从本次绘图要求。',
-  '参考角色：{{characters}}。参考图数量：{{reference_count}}。',
-  '',
-  '{{prompt}}',
-].join('\n');
+export const DEFAULT_IMAGE_PROMPT_TEMPLATE = Object.freeze({
+  id: 'default',
+  name: '默认生图',
+  template: `请根据下面的画面描述生成一张图片。以描述中的人物、动作、环境和构图为准。
 
-export const DEFAULT_PREPROCESSOR = {
-  id: 'default-image-prompt',
-  name: '默认',
-  template: '请根据以下提示词生成图片，并且只返回最终图片。\n\n{{prompt}}',
-};
+<画面描述>
+{{prompt}}
+</画面描述>
 
-export const DEFAULT_REFERENCE_LABELS = {
-  headerCharacters: '参考图按上传顺序编号。请按下列对应关系保留每个角色各自的脸、发型和服装特征。',
-  headerOther: '参考图按上传顺序编号。请按各图标注的用途生成图片。',
-  characterLine: '图{{index}}：{{character_name}}',
-  styleLine: '图{{index}}：风格参考（{{style_name}}），只参考画法、色彩和质感。人物、物件和构图以本次生图描述为准。',
-};
+<画风>
+{{style}}
+{{style_refs}}
+</画风>
 
-export function createDefaultImagePromptProfile() {
-  return {
-    id: 'image-default', name: '默认生图', entries: [
-      { id: 'image-instruction', name: '生成指令', kind: 'text', enabled: true, condition: 'always', content: '请根据以下提示词生成图片，并且只返回最终图片。' },
-      { id: 'image-references', name: '参考图对应关系', kind: 'references', enabled: true, condition: 'references', content: '', labels: { ...DEFAULT_REFERENCE_LABELS } },
-      { id: 'image-character-rules', name: '角色一致性要求', kind: 'text', enabled: true, condition: 'characters', content: '请严格参考随请求附带的角色参考图。\n需要保持参考角色的脸部特征、发型、发色、体型轮廓和核心服装识别点一致，但动作、表情、镜头、场景与光线服从本次绘图要求。\n参考角色：{{character_names}}。参考图数量：{{reference_count}}。' },
-      { id: 'image-description', name: '画面描述', kind: 'description', enabled: true, condition: 'always', content: '' },
-    ],
-  };
-}
+<角色参考>
+{{character_refs}}
+</角色参考>
+
+如有画风参考图，请借鉴它的用色、线条、笔触和质感。画风样图中的人物和场景不必出现在成图里。
+如有角色参考图，请按图号对应到各自的角色，保留可辨认的五官、发型和外观特征。姿势、表情和动作以本次画面描述为准。`,
+});
 
 export function createDefaultMainPromptProfile() {
   return { id: 'main-default', name: '默认注入', entries: [
@@ -181,22 +171,16 @@ export const defaultSettings = {
   headers: [],
   model: 'gpt-image-2',
   timeoutMs: 600000,
-  normalizeImagePrompt: false,
-  maxImagePromptChars: 520,
-  imageSafetyPrefix: '',
   imageSize: '1024x1024',
   imageN: 1,
   retryMaxAttempts: 3,
   retryDelayMs: 5000,
   retryStatuses: '429,500,502,503,504',
-  promptPreprocessorPresets: [{ ...DEFAULT_PREPROCESSOR }],
-  activePromptPreprocessorId: DEFAULT_PREPROCESSOR.id,
   extractionRegex: '/<pic[^>]*\\sprompt="([^"]+)"[^>]*>/g',
   responseImageRegex: '/!\\[[^\\]]*\\]\\(([^)\\s]+)\\)/g',
   extraBody: '',
-  allowPromptOverride: false,
-  imagePromptProfiles: [createDefaultImagePromptProfile()],
-  activeImagePromptProfileId: 'image-default',
+  imagePromptTemplates: [],
+  activeImagePromptTemplateId: DEFAULT_IMAGE_PROMPT_TEMPLATE.id,
 
   summaryProfiles: createDefaultProfiles(),
   summaryProfileId: DEFAULT_SUMMARY_PROFILE.id,
@@ -221,7 +205,6 @@ export const defaultSettings = {
   referenceMaxImageMB: 8,
   referenceMaxDimension: 2048,
   referenceCaseSensitive: false,
-  referencePromptTemplate: DEFAULT_REFERENCE_PROMPT_TEMPLATE,
   referenceCharacters: [],
 };
 
