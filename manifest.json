@@ -6,6 +6,6 @@
   "js": "index.js",
   "css": "style.css",
   "author": "Etsuya",
-  "version": "1.8.1",
+  "version": "1.9.0",
   "minimum_client_version": "1.18.0"
 }
