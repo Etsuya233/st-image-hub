@@ -349,11 +349,20 @@ function makeOverviewRow({ label, status, tone = '', value, link }) {
   return row;
 }
 
+function currentOverviewSettings() {
+  if (!state.generationConfigControls) return state.settings;
+  try {
+    return { ...state.settings, ...readPanelSettings() };
+  } catch {
+    return state.settings;
+  }
+}
+
 // 流程概览只读现有设置、参考图匹配和模板选择，不调用模型，也不另写一套判断。
 function renderGenerateOverview() {
   const box = q('#oair_generate_overview');
   if (!box || !state.settings) return;
-  const settings = state.settings;
+  const settings = currentOverviewSettings();
   const preview = computeGeneratePreview();
   const { floor, referenceContext } = preview;
   const fallbackProfile = getFallbackProfile();
@@ -4421,7 +4430,7 @@ function makeUi() {
   }
 
   const onOverviewInput = event => {
-    if (event.target.matches('#oair_test_message, #oair_test_prompt')) renderGenerateOverview();
+    if (event.target.matches('#oair_test_message, #oair_test_prompt, [data-oair-setting]')) renderGenerateOverview();
   };
   panel.addEventListener('input', onOverviewInput);
   panel.addEventListener('change', onOverviewInput);
