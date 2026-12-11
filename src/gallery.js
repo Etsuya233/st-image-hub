@@ -174,7 +174,7 @@ export function createGallery(root, { openLightbox, setStatus }) {
         openLightbox(record.imagePath, record.prompt ?? '', {
             title: `${characterNames(record)} · ${stampText(record.startedAt)}`,
             fields: [
-                ['来源聊天', `${chat.name || '未命名聊天'} / ${chat.id ?? '无聊天'} / 楼层 ${chat.messageId ?? '手动测试'}`],
+                ['来源聊天', `${chat.name || '未命名聊天'} / ${chat.id ?? '无聊天'} / 楼层 ${chat.messageId ?? '手动生图'}`],
                 ['Persona', record.source?.persona?.name || '未记录'],
                 ['角色卡', characterNames(record)],
                 ['生成时间', `${stampText(record.startedAt)} → ${stampText(record.completedAt)}`],
@@ -185,7 +185,7 @@ export function createGallery(root, { openLightbox, setStatus }) {
                 ['生图提示词模板', record.promptTemplate?.name ?? '未记录'],
                 ['参考图', references.length ? references.map(({ characterName, fileName, style, kind, styleName }) => {
                     if (kind === 'style') return `画风参考 · ${styleName}：${fileName}`;
-                    const label = typeof style === 'string' ? ` · ${style || '默认造型（留空）'}` : '';
+                    const label = typeof style === 'string' ? ` · ${style || '默认造型（未分组）'}` : '';
                     return `${characterName}${label}：${fileName}`;
                 }).join('、') : '未使用'],
             ],

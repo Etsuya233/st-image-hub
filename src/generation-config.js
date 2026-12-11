@@ -10,7 +10,7 @@ export const GENERATION_FIELDS = {
   retryMaxAttempts: '最大请求次数', retryDelayMs: '重试间隔', retryStatuses: '重试状态码',
   responseImageRegex: '图片响应正则', extraBody: '额外请求体',
   imagePromptTemplates: '生图 Prompt 模板', activeImagePromptTemplateId: '当前生图模板',
-  referenceEnabled: '自动匹配角色参考图', referenceDefaultStyle: '全局角色参考图预设',
+  referenceEnabled: '自动匹配角色参考图', referenceDefaultStyle: '默认造型（所有角色通用）',
   referenceRequestMode: '图生图请求格式',
   referenceServiceUrl: '图生图地址', referenceJsonField: '参考图字段名',
   referenceImageDetail: '图片 detail', referenceMaxCharacters: '最多匹配角色数',

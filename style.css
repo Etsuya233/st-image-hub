@@ -155,6 +155,7 @@
 .oair-link:focus-visible { outline:2px solid #9bdcff; outline-offset:2px; border-radius:3px; }
 .oair-page-head { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
 .oair-page-note { color:rgba(233,238,245,.68); font-size:12px; line-height:1.5; }
+.oair-page-head .oair-segmented { flex:1 1 280px; }
 .oair-segmented {
   display:grid;
   grid-auto-flow:column;
@@ -177,7 +178,11 @@
   white-space:nowrap;
   cursor:pointer;
 }
-.oair-segmented button.active { color:#fff; background:rgba(82,111,146,.82); }
+.oair-segmented button.active {
+  color:#fff;
+  background:rgba(155,220,255,.14);
+  box-shadow: inset 0 0 0 1px rgba(155,220,255,.34);
+}
 .oair-segmented button:focus-visible { outline:2px solid #9bdcff; outline-offset:-2px; }
 .oair-pill {
   display:inline-flex;
@@ -234,6 +239,18 @@
 .oair-secret-field input { flex:1 1 auto; min-width:0; }
 .oair-reveal { flex:0 0 auto; min-height:36px; }
 /* 生图页的只读流程概览 */
+.oair-overview-summary {
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: rgba(155,220,255,.08);
+  color: #dbe7f4;
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.oair-overview-details { display:grid; gap:6px; }
+.oair-overview-details > summary { color:#9bdcff; cursor:pointer; font-size:12px; line-height:1.5; }
+.oair-overview-details[open] > summary { margin-bottom:4px; }
 .oair-overview { display:grid; gap:6px; }
 .oair-overview-row {
   display:grid;
@@ -249,7 +266,7 @@
 .oair-overview-body strong { font-size:12.5px; }
 .oair-overview-value { color:rgba(233,238,245,.72); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
 /* 参考图与画风共用同一套图片瓦片 */
-.oair-image-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(132px,1fr)); gap:8px; }
+.oair-image-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(132px,220px)); justify-content:start; gap:8px; }
 .oair-image-tile { position:relative; display:grid; gap:5px; min-width:0; }
 .oair-image-tile-open {
   display:block;
@@ -314,7 +331,21 @@
 /* 设置页两栏与底部唯一保存按钮 */
 .oair-settings-columns { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:10px; align-items:start; }
 .oair-settings-column { display:grid; gap:10px; min-width:0; }
-.oair-save-bar { display:flex; justify-content:flex-end; padding:2px 0 6px; }
+.oair-save-bar {
+  position:sticky;
+  bottom:0;
+  z-index:5;
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:8px;
+  padding:8px 0 6px;
+  border-top:1px solid rgba(255,255,255,.12);
+  background:#0f1218;
+  box-shadow:0 -8px 18px rgba(0,0,0,.28);
+}
+.oair-save-spacer { height:56px; }
+.oair-save-bar .oair-save-state { margin-left:0; margin-right:auto; }
 .oair-save-bar .oair-btn { min-width:140px; }
 .oair-diagnostics-bar { justify-content:flex-start; }
 .oair-anchor-highlight { box-shadow:0 0 0 2px rgba(155,220,255,.55); }
@@ -516,8 +547,8 @@
 .oair-log-more { color: rgba(233,238,245,.62); font-size: 12px; padding: 4px 2px; }
 .oair-reference-list { display:grid; gap:10px; }
 .oair-ref-card.is-disabled { opacity:.62; }
+.oair-ref-card.is-selected { border-color:rgba(155,220,255,.5); box-shadow:inset 0 0 0 1px rgba(155,220,255,.14); }
 .oair-ref-summary { color:rgba(233,238,245,.68); font-size:12px; line-height:1.55; overflow-wrap:anywhere; }
-.oair-ref-upload { display:flex; align-items:end; gap:8px; flex-wrap:wrap; }
 .oair-ref-style-row { display:flex; align-items:end; gap:8px; flex-wrap:wrap; }
 .oair-inline-field { flex:1 1 180px; min-width:0; }
 .oair-ref-groups { display:grid; gap:8px; }
@@ -553,6 +584,7 @@
 .oair-save-state { margin-left:auto; font-size:11.5px; font-weight:500; color:rgba(233,238,245,.6); }
 .oair-save-state[data-tone="pending"] { color:#f2cf7e; }
 .oair-save-state[data-tone="ok"] { color:#a5f0bf; }
+.oair-save-state[data-tone="error"] { color:#ffb1b9; }
 .oair-prompt-list { display:grid; gap:8px; }
 .oair-prompt-card { display:grid; gap:6px; padding:8px; border:1px solid rgba(255,255,255,.13); border-left:3px solid #f2cf7e; border-radius:6px; background:rgba(255,255,255,.045); }
 .oair-prompt-card[data-role="user"] { border-left-color:#9bdcff; }
@@ -566,7 +598,7 @@
 .oair-prompt-tag { flex:0 0 auto; padding:1px 6px; border-radius:9px; background:rgba(108,200,255,.16); color:#9bdcff; font-size:11px; }
 .oair-prompt-role { flex:0 0 auto; width:auto; min-width:84px; }
 .oair-prompt-actions { display:flex; gap:6px; flex-wrap:wrap; margin-left:auto; }
-.oair-prompt-action { min-height:26px; padding:3px 9px; font-size:12px; }
+.oair-prompt-action { min-height:30px; padding:3px 9px; font-size:12px; }
 .oair-prompt-action.danger { background:rgba(151,58,68,.78); }
 .oair-prompt-preview { color:rgba(233,238,245,.66); font-size:11.5px; line-height:1.45; overflow-wrap:anywhere; }
 .oair-prompt-preview-toggle { display:block; width:100%; padding:2px 0; border:0; border-radius:0; background:none; color:inherit; font:inherit; font-size:11.5px; line-height:1.45; text-align:left; cursor:pointer; }
@@ -585,7 +617,7 @@
 .oair-composition-text { white-space:pre-wrap; overflow-wrap:anywhere; max-height:360px; overflow:auto; padding:10px; border-radius:5px; background:rgba(0,0,0,.28); color:#dbe7f4; font:12px/1.6 ui-monospace,Consolas,monospace; }
 #oair_composition_editor[hidden], #oair_prompt_summary[hidden], #oair_prompt_image_test[hidden], #oair_composition_main_preview[hidden], #oair_composition_image_preview[hidden], #oair_image_template_editor[hidden], #oair_composition_entries[hidden], #oair_composition_add_field[hidden], #oair_composition_add[hidden] { display:none; }
 #oair_image_template_editor { display:grid; gap:6px; }
-#oair_composition_images { display:grid; gap:8px; }
+#oair_composition_images { display:grid; gap:8px; margin:0; padding-inline-start:0; }
 #oair_composition_images:empty, #oair_composition_hint:empty { display:none; }
 /* 预设预览：只看当前楼层组装出来的消息 */
 .oair-profile-preview { display:grid; gap:8px; }
@@ -644,6 +676,10 @@
   .oair-tile:hover .oair-thumb { transform:none; }
 }
 
+@media (min-width: 861px) {
+  .oair-prompt-layout[data-target="summary"] { grid-template-columns: minmax(0,1fr); }
+}
+
 @media (max-width: 860px) {
   .oair-prompt-layout,
   .oair-settings-columns { grid-template-columns: minmax(0,1fr); }
@@ -657,9 +693,13 @@
   .oair-preview-hide,
   .oair-reveal { min-height:42px; }
   .oair-card-actions { width:100%; margin-left:0; }
-  .oair-ref-upload .oair-btn { flex:1 1 100%; }
-  .oair-save-bar { justify-content:stretch; }
-  .oair-save-bar .oair-btn { width:100%; }
+  .oair-save-bar { justify-content:flex-start; flex-wrap:wrap; }
+  .oair-save-bar .oair-btn { width:auto; min-width:120px; margin-left:auto; }
+}
+
+@media (max-width: 620px) {
+  .oair-ref-style-row { display:grid; grid-template-columns:minmax(0,1fr); }
+  .oair-ref-style-row .oair-link { justify-self:start; }
 }
 
 @media (max-width: 420px) {
@@ -677,5 +717,5 @@
   .oair-card { padding:8px; }
   .oair-page-head { align-items:stretch; }
   .oair-page-head .oair-btn { width:100%; }
-  .oair-image-grid { grid-template-columns:repeat(auto-fill,minmax(112px,1fr)); }
+  .oair-image-grid { grid-template-columns:repeat(auto-fit,minmax(112px,170px)); }
 }

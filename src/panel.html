@@ -22,14 +22,8 @@
   </div>
 
   <div data-oair-tab-pane="generate">
-    <div class="oair-section" data-oair-section="generate-overview">
-      <div class="oair-section-title">本次会做什么</div>
-      <div id="oair_generate_overview" class="oair-overview" aria-live="polite"></div>
-      <div class="oair-help">这里按当前画面描述、聊天楼层和设置实时计算，不调用模型。</div>
-    </div>
-
     <div class="oair-section" data-oair-section="generate-run">
-      <div class="oair-section-title">生成图片</div>
+      <div class="oair-section-title">手动生图</div>
       <div class="oair-field">
         <label for="oair_test_message">聊天楼层（留空取最后一条 assistant 消息）</label>
         <input id="oair_test_message" type="number" min="0" step="1" placeholder="楼层号从 0 开始">
@@ -44,12 +38,22 @@
       </div>
       <div class="oair-toolbar">
         <button id="oair_btn_test" class="oair-btn" type="button">生成图片</button>
-        <button id="oair_btn_context_prompt" class="oair-btn secondary" type="button">从上下文生成提示词</button>
-        <button id="oair_btn_extract_prompt" class="oair-btn secondary" type="button">从上下文提取提示词</button>
+        <button id="oair_btn_context_prompt" class="oair-btn secondary" type="button" title="调用整理 API，从上下文生成提示词">AI 整理</button>
+        <button id="oair_btn_extract_prompt" class="oair-btn secondary" type="button" title="只从当前楼层读取 &lt;pic&gt; 标签，不调用模型">提取标签</button>
         <button id="oair_btn_clear_test" class="oair-btn secondary" type="button">清空</button>
         <button id="oair_btn_paste_test" class="oair-btn secondary" type="button">读取剪贴板</button>
       </div>
-      <div class="oair-help">手动生成只保存到图库，不写回聊天。自动生图仍按「设置 → 自动化」中的保存方式处理。</div>
+      <div class="oair-help">手动生图只保存到图库，不写回聊天。自动生图仍按「设置 → 自动化」中的保存方式处理。</div>
+    </div>
+
+    <div class="oair-section" data-oair-section="generate-overview">
+      <div class="oair-section-title">本次会做什么</div>
+      <div id="oair_generate_summary" class="oair-overview-summary" aria-live="polite"></div>
+      <details class="oair-overview-details">
+        <summary>查看详细步骤</summary>
+        <div id="oair_generate_overview" class="oair-overview" aria-live="polite"></div>
+      </details>
+      <div class="oair-help">这里按当前画面描述、聊天楼层和设置实时计算，不调用模型。</div>
     </div>
 
     <div class="oair-section" data-oair-section="generate-steps">
@@ -71,7 +75,7 @@
     <select id="oair_prompt_target" class="oair-visually-hidden" tabindex="-1" aria-hidden="true">
       <option value="image">生图模板</option>
       <option value="main">主对话模型</option>
-      <option value="summary">整理／补救模型</option>
+      <option value="summary">整理与补救模型</option>
     </select>
 
     <div class="oair-prompt-layout">
@@ -101,7 +105,7 @@
           </div>
           <div id="oair_image_template_editor">
             <div id="oair_image_template_builtin" class="oair-help">内置模板为只读，可复制后编辑。</div>
-            <textarea id="oair_image_template_text" class="oair-prompt-content" aria-labelledby="oair_composition_items_title" rows="14" spellcheck="false"></textarea>
+            <textarea id="oair_image_template_text" class="oair-prompt-content" aria-labelledby="oair_composition_items_title" rows="8" spellcheck="false"></textarea>
             <div class="oair-help">
               <code>{{prompt}}</code> 本次画面描述 · <code>{{style}}</code> 当前聊天画风 ·
               <code>{{character_refs}}</code> 角色参考图说明 · <code>{{style_refs}}</code> 画风参考图说明
@@ -127,9 +131,9 @@
             <div class="oair-toolbar">
               <button id="oair_btn_edit_profiles" class="oair-btn secondary" type="button">编辑预设</button>
               <button id="oair_btn_preview_profile" class="oair-btn secondary" type="button">预览当前预设</button>
-              <button class="oair-link" data-open-tab="settings" data-focus-section="settings-summary-api" type="button">整理 API 设置</button>
+              <button class="oair-btn secondary" data-open-tab="settings" data-focus-section="settings-summary-api" type="button">整理 API 设置</button>
             </div>
-            <div class="oair-help">整理和补救各自选一个预设，预设决定发给模型的提示词顺序、内容和角色。编辑与预览只组装消息，不调用模型，不改动聊天。</div>
+            <div class="oair-help">整理与补救各自选一个预设，预设决定发给模型的提示词顺序、内容和角色。编辑与预览只组装消息，不调用模型，不改动聊天。</div>
 
             <div id="oair_profile_editor" class="oair-profile-editor oair-card" hidden>
               <div class="oair-grid-2">
@@ -302,8 +306,8 @@
           <label class="oair-check"><input data-oair-setting="referenceEnabled" type="checkbox">匹配画面描述中的角色名和别名，自动附加角色参考图</label>
           <label class="oair-check"><input data-oair-setting="referenceCaseSensitive" type="checkbox">角色名匹配区分大小写</label>
           <div class="oair-field">
-            <label for="oair_reference_default_style">全局角色参考图预设</label>
-            <input id="oair_reference_default_style" data-oair-setting="referenceDefaultStyle" type="text" placeholder="留空使用默认预设">
+            <label for="oair_reference_default_style">默认造型（所有角色通用）</label>
+            <input id="oair_reference_default_style" data-oair-setting="referenceDefaultStyle" type="text" placeholder="留空使用默认造型">
           </div>
           <div class="oair-grid-2">
             <div class="oair-field">
@@ -336,18 +340,16 @@
             <label>服务地址</label>
             <input data-oair-setting="serviceUrl" placeholder="http://127.0.0.1:8199/v1/images/generations">
           </div>
-          <div class="oair-grid-2">
-            <div class="oair-field">
-              <label>API 密钥</label>
-              <div class="oair-secret-field">
-                <input data-oair-setting="apiKey" type="password" placeholder="sk-any" autocomplete="off">
-                <button class="oair-btn secondary oair-reveal" data-reveal-secret="apiKey" type="button" aria-pressed="false">显示</button>
-              </div>
+          <div class="oair-field">
+            <label>API 密钥</label>
+            <div class="oair-secret-field">
+              <input data-oair-setting="apiKey" type="password" placeholder="sk-any" autocomplete="off">
+              <button class="oair-btn secondary oair-reveal" data-reveal-secret="apiKey" type="button" aria-pressed="false">显示</button>
             </div>
-            <div class="oair-field">
-              <label>模型</label>
-              <input data-oair-setting="model" placeholder="any">
-            </div>
+          </div>
+          <div class="oair-field">
+            <label>模型</label>
+            <input data-oair-setting="model" placeholder="any">
           </div>
           <div class="oair-field">
             <label>自定义请求头</label>
@@ -369,7 +371,7 @@
               <input data-oair-setting="imageSize" placeholder="1024x1024">
             </div>
           </div>
-          <div class="oair-grid-3">
+          <div class="oair-grid-2">
             <div class="oair-field">
               <label>最大请求次数</label>
               <input data-oair-setting="retryMaxAttempts" type="number" min="1" step="1">
@@ -378,10 +380,10 @@
               <label>重试间隔（毫秒）</label>
               <input data-oair-setting="retryDelayMs" type="number" min="0" step="1000">
             </div>
-            <div class="oair-field">
-              <label>重试状态码</label>
-              <input data-oair-setting="retryStatuses" placeholder="429,500,502,503,504">
-            </div>
+          </div>
+          <div class="oair-field">
+            <label>重试状态码</label>
+            <input data-oair-setting="retryStatuses" placeholder="429,500,502,503,504">
           </div>
           <div class="oair-field">
             <label>额外请求体 JSON（可选）</label>
@@ -503,7 +505,9 @@
       <div id="oair_log_list"></div>
     </div>
 
+    <div class="oair-save-spacer" aria-hidden="true"></div>
     <div class="oair-save-bar">
+      <span id="oair_save_state" class="oair-save-state" role="status" aria-live="polite"></span>
       <button id="oair_btn_save" class="oair-btn" type="button">保存设置</button>
     </div>
   </div>

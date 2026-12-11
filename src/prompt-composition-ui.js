@@ -98,7 +98,7 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
       button('复制', () => { const copy = structuredClone(entry); copy.id = createId(); copy.name += ' 副本'; profile().entries.splice(index + 1, 0, copy); changed(); renderEditor(); }),
       button('删除', () => { profile().entries.splice(index, 1); changed(); renderEditor(); }));
     head.append(actions);
-    const meta = el('div', 'oair-prompt-preview', PROMPT_KINDS[entry.kind]);
+    const meta = el('div', 'oair-prompt-preview', `类型：${PROMPT_KINDS[entry.kind]}`);
     body.append(textEditor(entry.content, value => { entry.content = value; }, entry.name + ' 正文'));
     if (entry.placement != null) {
       const placement = el('select'); placement.setAttribute('aria-label', '插入位置');
@@ -142,6 +142,8 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
     options(find('#oair_composition_add_kind'), { text: '自定义文字', wording: '内置措辞控制规则（默认关闭）', main: '内置配图规则' }, 'text');
   }
   function showTarget(value) {
+    const layout = find('.oair-prompt-layout');
+    if (layout) layout.dataset.target = value;
     if (value !== 'summary') target = value;
     find('#oair_prompt_summary').hidden = value !== 'summary';
     root.hidden = value === 'summary';
