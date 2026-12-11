@@ -2,349 +2,197 @@
 <div class="oair-settings-ui">
   <div class="oair-sticky-top">
   <div class="oair-head" title="按住此栏可拖动窗口">
-    <div>
+    <div class="oair-head-title">
       <div class="oair-title">Image Hub</div>
       <div id="oair_status">就绪</div>
     </div>
-    <div class="oair-row">
-      <span id="oair_elapsed">耗时：-</span>
-      <label class="oair-check"><input data-oair-setting="enabled" type="checkbox">启用</label>
+    <div class="oair-head-actions">
+      <label class="oair-check oair-enable"><input data-oair-setting="enabled" type="checkbox">启用 Image Hub</label>
       <button class="oair-btn secondary" id="oair_btn_close" type="button">关闭</button>
     </div>
   </div>
 
   <div class="oair-tabs" role="tablist" aria-label="Image Hub 功能页面">
-    <button class="oair-tab active" data-oair-tab="main" role="tab" aria-selected="true" type="button">生图与设置</button>
-    <button class="oair-tab" data-oair-tab="gallery" role="tab" aria-selected="false" type="button">生成图库</button>
-    <button class="oair-tab" data-oair-tab="prompts" role="tab" aria-selected="false" type="button">Prompt</button>
+    <button class="oair-tab active" data-oair-tab="generate" role="tab" aria-selected="true" type="button">生图</button>
+    <button class="oair-tab" data-oair-tab="gallery" role="tab" aria-selected="false" type="button">图库</button>
+    <button class="oair-tab" data-oair-tab="prompts" role="tab" aria-selected="false" type="button">提示词</button>
     <button class="oair-tab" data-oair-tab="references" role="tab" aria-selected="false" type="button">参考图</button>
+    <button class="oair-tab" data-oair-tab="settings" role="tab" aria-selected="false" type="button">设置</button>
   </div>
   </div>
 
-  <label class="oair-field">当前聊天画风
-    <select id="oair_fixed_style" disabled><option value="">无固定画风</option></select>
-  </label>
+  <div data-oair-tab-pane="generate">
+    <div class="oair-section" data-oair-section="generate-overview">
+      <div class="oair-section-title">本次会做什么</div>
+      <div id="oair_generate_overview" class="oair-overview" aria-live="polite"></div>
+      <div class="oair-help">这里按当前画面描述、聊天楼层和设置实时计算，不调用模型。</div>
+    </div>
 
-  <div data-oair-tab-pane="main">
-  <div class="oair-section" data-oair-section="main-prompt">
-    <div class="oair-section-title">1. 主模型提示注入</div>
-    <label class="oair-check"><input data-oair-setting="injectMainPrompt" type="checkbox">正常对话前自动注入 Image Hub 规则</label>
-    <label class="oair-check"><input data-oair-setting="processAssistantMessages" type="checkbox">监听 assistant 回复并自动生图</label>
-    <label class="oair-check"><input data-oair-setting="delayAutoImageOneReply" type="checkbox">延后一条 AI 回复生图</label>
-    <label class="oair-check"><input data-oair-setting="autoFallbackWhenNoPic" type="checkbox">没有 &lt;pic&gt; 标签时自动补救生成提示词</label>
-    <label class="oair-check"><input data-oair-setting="removePicTag" type="checkbox">提取后移除 &lt;pic&gt; 标签</label>
-    <label class="oair-field">
-      <span>自动生图完成后</span>
-      <select data-oair-setting="appendImageToMessage">
-        <option value="embed">保存到图库并嵌入消息</option>
-        <option value="gallery">仅保存到图库，不嵌入</option>
-      </select>
-    </label>
-    <button class="oair-btn secondary" data-open-prompt="main" type="button">编辑主模型 Prompt 组合</button>
-  </div>
+    <div class="oair-section" data-oair-section="generate-run">
+      <div class="oair-section-title">生成图片</div>
+      <div class="oair-field">
+        <label for="oair_test_message">聊天楼层（留空取最后一条 assistant 消息）</label>
+        <input id="oair_test_message" type="number" min="0" step="1" placeholder="楼层号从 0 开始">
+      </div>
+      <div class="oair-field">
+        <label for="oair_test_prompt">画面描述</label>
+        <textarea id="oair_test_prompt" rows="4" placeholder="输入画面描述；留空时从聊天楼层提取提示词。"></textarea>
+      </div>
+      <div class="oair-field">
+        <label for="oair_fixed_style">当前聊天画风</label>
+        <select id="oair_fixed_style" disabled><option value="">无固定画风</option></select>
+      </div>
+      <div class="oair-toolbar">
+        <button id="oair_btn_test" class="oair-btn" type="button">生成图片</button>
+        <button id="oair_btn_context_prompt" class="oair-btn secondary" type="button">从上下文生成提示词</button>
+        <button id="oair_btn_extract_prompt" class="oair-btn secondary" type="button">从上下文提取提示词</button>
+        <button id="oair_btn_clear_test" class="oair-btn secondary" type="button">清空</button>
+        <button id="oair_btn_paste_test" class="oair-btn secondary" type="button">读取剪贴板</button>
+      </div>
+      <div class="oair-help">手动生成只保存到图库，不写回聊天。自动生图仍按「设置 → 自动化」中的保存方式处理。</div>
+    </div>
 
-  <div class="oair-section" data-oair-section="image-backend">
-    <div class="oair-section-title">2. 图片后端配置</div>
-    <div class="oair-field">
-      <label>服务地址</label>
-      <input data-oair-setting="serviceUrl" placeholder="http://127.0.0.1:8199/v1/images/generations">
-    </div>
-    <div class="oair-grid-2">
-      <div class="oair-field">
-        <label>API 密钥</label>
-        <input data-oair-setting="apiKey" placeholder="sk-any">
-      </div>
-      <div class="oair-field">
-        <label>模型</label>
-        <input data-oair-setting="model" placeholder="any">
+    <div class="oair-section" data-oair-section="generate-steps">
+      <div class="oair-section-title">运行状态</div>
+      <div id="oair_steps"></div>
+      <div class="oair-toolbar">
+        <button class="oair-link" data-open-tab="settings" data-focus-diagnostic="1" type="button">查看日志</button>
       </div>
     </div>
-    <div class="oair-field">
-      <label>自定义请求头</label>
-      <div id="oair_image_headers"></div>
-      <div class="oair-btn-row"><button id="oair_header_add" class="oair-btn secondary" type="button">添加请求头</button></div>
-      <div class="oair-help">同名请求头忽略大小写并覆盖自动值。API 密钥自动生成 Bearer 鉴权；multipart 图生图请勿设置 Content-Type，由浏览器生成上传 boundary。</div>
-    </div>
-    <div class="oair-field">
-      <label>超时（毫秒）</label>
-      <input data-oair-setting="timeoutMs" type="number" min="1000" step="1000">
-    </div>
-    <div class="oair-grid-2">
-      <div class="oair-field">
-        <label>图片数量 n</label>
-        <input data-oair-setting="imageN" type="number" min="1" step="1">
-      </div>
-      <div class="oair-field">
-        <label>图片尺寸 size</label>
-        <input data-oair-setting="imageSize" placeholder="1024x1024">
-      </div>
-    </div>
-    <div class="oair-grid-3">
-      <div class="oair-field">
-        <label>最大请求次数</label>
-        <input data-oair-setting="retryMaxAttempts" type="number" min="1" step="1">
-      </div>
-      <div class="oair-field">
-        <label>重试间隔（毫秒）</label>
-        <input data-oair-setting="retryDelayMs" type="number" min="0" step="1000">
-      </div>
-      <div class="oair-field">
-        <label>重试状态码</label>
-        <input data-oair-setting="retryStatuses" placeholder="429,500,502,503,504">
-      </div>
-    </div>
-    <details class="oair-request-preview">
-      <summary>图生图接口</summary>
-      <div class="oair-grid-2">
-        <div class="oair-field">
-          <label>参考图请求模式</label>
-          <select data-oair-setting="referenceRequestMode">
-            <option value="auto">自动判断</option>
-            <option value="multipart-edit">Multipart /images/edits</option>
-            <option value="chat-multimodal">Chat 多模态 image_url</option>
-            <option value="json-reference">JSON 参考图字段</option>
-          </select>
-        </div>
-        <div class="oair-field">
-          <label>多模态图片 detail</label>
-          <select data-oair-setting="referenceImageDetail">
-            <option value="high">high</option>
-            <option value="auto">auto</option>
-            <option value="low">low</option>
-          </select>
-        </div>
-      </div>
-      <div class="oair-field">
-        <label>图生图专用服务地址（留空沿用普通服务地址）</label>
-        <input data-oair-setting="referenceServiceUrl" placeholder="例如 http://127.0.0.1:8199/v1/images/edits">
-      </div>
-      <div class="oair-field">
-        <label>JSON 参考图字段名</label>
-        <input data-oair-setting="referenceJsonField" placeholder="images">
-      </div>
-    </details>
-    <button class="oair-btn secondary" data-open-prompt="image" type="button">编辑生图模板</button>
-    <div class="oair-field">
-      <label>额外请求体 JSON（可选）</label>
-      <textarea data-oair-setting="extraBody" rows="3" placeholder='{"size":"1024x1024"}'></textarea>
-    </div>
-    <div class="oair-help">如果服务地址包含 /chat/completions，脚本会自动用 messages 请求体；否则用 images/generations 的 prompt 请求体。返回会优先解析 data/media/url/b64_json，再用下面的图片正则回退。</div>
-    <div class="oair-btn-row">
-      <button id="oair_backend_save" class="oair-btn" type="button">保存设置</button>
-      <button id="oair_config_export" class="oair-btn secondary" type="button">导出生图配置</button>
-      <button id="oair_config_import" class="oair-btn secondary" type="button">导入生图配置</button>
-      <input id="oair_config_file" type="file" accept="application/json,.json" hidden>
-    </div>
-    <label class="oair-check"><input id="oair_config_secrets" type="checkbox" checked>导出时包含密钥和请求头</label>
-    <div class="oair-help">勾选时文件包含明文 API 密钥和全部自定义请求头。取消勾选后省略这两项，导入时保留设备上已有的值。配置包含生图和图生图参数及生图模板，不含提示词整理 API、整理预设和参考图库。</div>
-    <div id="oair_config_preview" hidden>
-      <div id="oair_config_summary" class="oair-help" role="status" aria-live="polite"></div>
-      <div class="oair-btn-row">
-        <button id="oair_config_apply" class="oair-btn" type="button">应用配置</button>
-        <button id="oair_config_cancel" class="oair-btn secondary" type="button">取消</button>
-      </div>
-    </div>
-  </div>
-
-  <div class="oair-section" data-oair-section="extraction">
-    <div class="oair-section-title">3. 提取与替换</div>
-    <div class="oair-field">
-      <label>提取提示词正则</label>
-      <textarea data-oair-setting="extractionRegex" rows="3" placeholder='/&lt;pic[^&gt;]*prompt="([^"]+)"[^&gt;]*&gt;/g'></textarea>
-    </div>
-    <div class="oair-field">
-      <label>返回图片正则回退</label>
-      <textarea data-oair-setting="responseImageRegex" rows="2" placeholder='/!\\[[^\\]]*\\]\\(([^)\\s]+)\\)/g'></textarea>
-    </div>
-  </div>
-
-  <button class="oair-btn secondary" data-open-prompt="image" type="button">打开生图模板与生图测试</button>
-  <div class="oair-section" data-oair-section="steps">
-    <div class="oair-section-title">6. 状态步骤</div>
-    <div id="oair_steps"></div>
-  </div>
-
-  <div class="oair-section" data-oair-section="logs">
-    <div class="oair-section-title">7. 日志</div>
-    <div class="oair-btn-row">
-      <button id="oair_btn_clear_log" class="oair-btn secondary" type="button">清空日志</button>
-      <button id="oair_btn_copy_log" class="oair-btn secondary" type="button">复制日志</button>
-    </div>
-    <div id="oair_log_list"></div>
-  </div>
   </div>
 
   <div data-oair-tab-pane="prompts" hidden>
-    <label class="oair-field"><span>发送对象</span>
-      <select id="oair_prompt_target"><option value="image">生图模型</option><option value="main">主对话模型</option><option value="summary">整理／补救模型</option></select>
-    </label>
-    <div id="oair_composition_editor" class="oair-profile-editor">
-      <div class="oair-grid-2">
-        <label class="oair-field"><span id="oair_composition_select_label">当前模板</span><select id="oair_composition_select"></select></label>
-        <label class="oair-field"><span id="oair_composition_name_label">模板名称</span><input id="oair_composition_name"></label>
-      </div>
-      <div class="oair-btn-row">
-        <button id="oair_composition_new" class="oair-btn secondary" type="button">新建模板</button>
-        <button id="oair_composition_copy" class="oair-btn secondary" type="button">复制模板</button>
-        <button id="oair_composition_delete" class="oair-btn secondary" type="button">删除模板</button>
-        <button id="oair_composition_export" class="oair-btn secondary" type="button">导出</button>
-        <button id="oair_composition_import" class="oair-btn secondary" type="button">导入</button>
-        <input id="oair_composition_file" type="file" accept="application/json,.json" hidden>
-      </div>
-      <div class="oair-prompt-list-head">
-        <span id="oair_composition_items_title">模板正文</span>
-        <span id="oair_composition_save_state" class="oair-save-state" role="status" aria-live="polite"></span>
-      </div>
-      <div id="oair_image_template_editor">
-        <div id="oair_image_template_builtin" class="oair-help">内置模板为只读，可复制后编辑。</div>
-        <textarea id="oair_image_template_text" class="oair-prompt-content" aria-labelledby="oair_composition_items_title" rows="10" spellcheck="false"></textarea>
-        <div class="oair-help">
-          <code>{{prompt}}</code> 生图描述 · <code>{{style}}</code> 当前聊天的生图风格 ·
-          <code>{{character_refs}}</code> 角色参考图说明 · <code>{{style_refs}}</code> 风格参考图说明
+    <div class="oair-segmented" role="tablist" aria-label="提示词编辑目标">
+      <button class="active" data-prompt-target="image" role="tab" aria-selected="true" type="button">生图模板</button>
+      <button data-prompt-target="main" role="tab" aria-selected="false" type="button">主对话</button>
+      <button data-prompt-target="summary" role="tab" aria-selected="false" type="button">整理与补救</button>
+    </div>
+    <label class="oair-visually-hidden" for="oair_prompt_target">提示词编辑目标</label>
+    <select id="oair_prompt_target" class="oair-visually-hidden" tabindex="-1" aria-hidden="true">
+      <option value="image">生图模板</option>
+      <option value="main">主对话模型</option>
+      <option value="summary">整理／补救模型</option>
+    </select>
+
+    <div class="oair-prompt-layout">
+      <div class="oair-prompt-editor-column">
+        <div id="oair_composition_editor" class="oair-profile-editor oair-card">
+          <div class="oair-grid-2">
+            <label class="oair-field"><span id="oair_composition_select_label">选择模板</span><select id="oair_composition_select"></select></label>
+            <label class="oair-field"><span id="oair_composition_name_label">重命名当前模板</span><input id="oair_composition_name"></label>
+          </div>
+          <div class="oair-toolbar">
+            <button id="oair_composition_save" class="oair-btn" type="button">保存模板</button>
+            <button id="oair_composition_new" class="oair-btn secondary" type="button">新建模板</button>
+            <button id="oair_composition_copy" class="oair-btn secondary" type="button">复制模板</button>
+            <details class="oair-more">
+              <summary class="oair-btn secondary">更多</summary>
+              <div class="oair-more-menu">
+                <button id="oair_composition_export" class="oair-btn secondary" type="button">导出</button>
+                <button id="oair_composition_import" class="oair-btn secondary" type="button">导入</button>
+                <button id="oair_composition_delete" class="oair-btn secondary danger-text" type="button">删除模板</button>
+              </div>
+            </details>
+            <input id="oair_composition_file" type="file" accept="application/json,.json" hidden>
+          </div>
+          <div class="oair-prompt-list-head">
+            <span id="oair_composition_items_title">模板正文</span>
+            <span id="oair_composition_save_state" class="oair-save-state" role="status" aria-live="polite"></span>
+          </div>
+          <div id="oair_image_template_editor">
+            <div id="oair_image_template_builtin" class="oair-help">内置模板为只读，可复制后编辑。</div>
+            <textarea id="oair_image_template_text" class="oair-prompt-content" aria-labelledby="oair_composition_items_title" rows="14" spellcheck="false"></textarea>
+            <div class="oair-help">
+              <code>{{prompt}}</code> 本次画面描述 · <code>{{style}}</code> 当前聊天画风 ·
+              <code>{{character_refs}}</code> 角色参考图说明 · <code>{{style_refs}}</code> 画风参考图说明
+            </div>
+          </div>
+          <div id="oair_main_composition_help" class="oair-help" hidden>普通条目从上到下用空行连接。兼容条目会标明包裹方式或插入位置。</div>
+          <div id="oair_composition_entries" class="oair-prompt-list" hidden></div>
+          <div class="oair-composition-add">
+            <label id="oair_composition_add_field" class="oair-field" hidden><span>新建条目类型</span><select id="oair_composition_add_kind"></select></label>
+            <button id="oair_composition_add" class="oair-btn secondary" type="button" hidden>新建条目</button>
+          </div>
+        </div>
+
+        <div id="oair_prompt_summary" class="oair-card" hidden>
+          <div class="oair-card-head">
+            <div class="oair-card-title"><strong>整理与补救预设</strong></div>
+          </div>
+          <div class="oair-card-body">
+            <div class="oair-grid-2">
+              <label class="oair-field"><span>整理预设</span><select id="oair_summary_profile" data-oair-setting="summaryProfileId"></select></label>
+              <label class="oair-field"><span>补救预设（没有 &lt;pic&gt; 标签时）</span><select id="oair_fallback_profile" data-oair-setting="fallbackProfileId"></select></label>
+            </div>
+            <div class="oair-toolbar">
+              <button id="oair_btn_edit_profiles" class="oair-btn secondary" type="button">编辑预设</button>
+              <button id="oair_btn_preview_profile" class="oair-btn secondary" type="button">预览当前预设</button>
+              <button class="oair-link" data-open-tab="settings" data-focus-section="settings-summary-api" type="button">整理 API 设置</button>
+            </div>
+            <div class="oair-help">整理和补救各自选一个预设，预设决定发给模型的提示词顺序、内容和角色。编辑与预览只组装消息，不调用模型，不改动聊天。</div>
+
+            <div id="oair_profile_editor" class="oair-profile-editor oair-card" hidden>
+              <div class="oair-grid-2">
+                <label class="oair-field"><span>正在编辑的预设</span><select id="oair_profile_select"></select></label>
+                <label class="oair-field"><span>重命名当前预设</span><input id="oair_profile_name" placeholder="预设名称"></label>
+              </div>
+              <div class="oair-toolbar">
+                <button id="oair_profile_new" class="oair-btn secondary" type="button">新建预设</button>
+                <button id="oair_profile_copy" class="oair-btn secondary" type="button">复制预设</button>
+                <details class="oair-more">
+                  <summary class="oair-btn secondary">更多</summary>
+                  <div class="oair-more-menu">
+                    <button id="oair_profile_export" class="oair-btn secondary" type="button">导出全部</button>
+                    <button id="oair_profile_import" class="oair-btn secondary" type="button">导入</button>
+                    <button id="oair_profile_reset_prompts" class="oair-btn secondary" type="button">恢复默认条目</button>
+                    <button id="oair_profile_delete" class="oair-btn secondary danger-text" type="button">删除预设</button>
+                  </div>
+                </details>
+                <input id="oair_profile_import_file" type="file" accept="application/json,.json" hidden>
+              </div>
+              <div class="oair-prompt-list-head">
+                <span>发送顺序 <span id="oair_profile_entry_count" class="oair-pill">0</span></span>
+                <span class="oair-help">从上到下依次发送，每条都能单独开关并选择角色。左侧竖条按消息角色着色。</span>
+                <span id="oair_profile_save_state" class="oair-save-state" role="status" aria-live="polite"></span>
+              </div>
+              <div id="oair_profile_prompt_list" class="oair-prompt-list"></div>
+              <div class="oair-toolbar">
+                <button id="oair_profile_add_prompt" class="oair-btn secondary" type="button">新建条目</button>
+                <button id="oair_profile_add_wording" class="oair-btn secondary" type="button">新建内置措辞规则（关闭）</button>
+              </div>
+              <div class="oair-help">预设里可以直接写酒馆宏，例如 {{char}}、{{user}}、{{getvar::变量名}}、{{random::甲,乙}}，发送前会按当前聊天替换。另外 <code>{{image2_context}}</code> 会插入角色卡、世界书片段和最近聊天记录，<code>{{image2_reply}}</code> 会插入本次 assistant 回复正文。聊天变量属于敏感素材，只有打开「聊天变量」条目时才会读取。</div>
+            </div>
+          </div>
         </div>
       </div>
-      <div id="oair_main_composition_help" class="oair-help" hidden>普通条目从上到下用空行连接。兼容条目会标明包裹方式或插入位置。</div>
-      <div id="oair_composition_entries" class="oair-prompt-list" hidden></div>
-      <div class="oair-composition-add">
-        <label id="oair_composition_add_field" class="oair-field" hidden><span>添加内容</span><select id="oair_composition_add_kind"></select></label>
-        <button id="oair_composition_add" class="oair-btn secondary" type="button" hidden>添加条目</button>
-        <button id="oair_composition_save" class="oair-btn" type="button">保存模板</button>
-      </div>
-      <div id="oair_composition_main_preview" hidden>
-        <div class="oair-help">以下文本作为一条系统消息注入主对话；不启用的条目不会发送。可在“设置”页关闭整个注入。</div>
-        <pre id="oair_composition_main_text" class="oair-composition-text" tabindex="0"></pre>
-      </div>
 
-    </div>
-    <div id="oair_prompt_image_test">  <div class="oair-section" data-oair-section="gallery">
-    <div class="oair-section-title">5. 生图测试</div>
-    <div class="oair-field">
-      <label>聊天楼层（留空 = 最后一条 assistant 消息）</label>
-      <input id="oair_test_message" type="number" min="0" step="1" placeholder="楼层号从 0 开始">
-    </div>
-    <div class="oair-field">
-      <label for="oair_test_prompt">生图描述</label>
-      <textarea id="oair_test_prompt" rows="3" placeholder="输入生图描述，或从聊天楼层提取提示词。"></textarea>
-    </div>
-    <div id="oair_composition_image_preview" class="oair-composition-preview">
-      <div class="oair-preview-head">发送预览 <span class="oair-help">根据上方生图描述或聊天楼层生成</span></div>
-      <div id="oair_composition_hint" class="oair-help" role="status"></div>
-      <ol id="oair_composition_images" aria-label="参考图发送顺序"></ol>
-      <details open><summary>最终发送文本</summary><pre id="oair_composition_final" class="oair-composition-text" tabindex="0"></pre></details>
-      <details><summary>请求结构（隐藏凭据与图片数据）</summary><pre id="oair_composition_request" class="oair-composition-text" tabindex="0"></pre></details>
-    </div>
-    <div class="oair-btn-row">
-      <button id="oair_btn_save" class="oair-btn" type="button">保存设置</button>
-      <button id="oair_btn_test" class="oair-btn" type="button">运行生图测试</button>
-      <button id="oair_btn_context_prompt" class="oair-btn secondary" type="button">从上下文生成提示词</button>
-      <button id="oair_btn_extract_prompt" class="oair-btn secondary" type="button">从上下文中提取提示词</button>
-      <button id="oair_btn_clear_test" class="oair-btn secondary" type="button">清空</button>
-      <button id="oair_btn_paste_test" class="oair-btn secondary" type="button">剪贴板</button>
+      <details id="oair_prompt_preview_details" class="oair-preview-details" open>
+        <summary>预览</summary>
+        <div class="oair-preview-body">
+          <div id="oair_composition_image_preview" class="oair-composition-preview oair-card">
+            <div class="oair-preview-head">发送预览 <span class="oair-help">按当前画面描述或聊天楼层生成</span></div>
+            <div id="oair_composition_hint" class="oair-help" role="status"></div>
+            <div id="oair_composition_images" aria-label="参考图发送顺序"></div>
+            <details open><summary>最终文本</summary><pre id="oair_composition_final" class="oair-composition-text" tabindex="0"></pre></details>
+            <div id="oair_composition_image_skipped" class="oair-preview-skipped" hidden></div>
+          </div>
+
+          <div id="oair_composition_main_preview" class="oair-card" hidden>
+            <div class="oair-preview-head">主对话注入预览</div>
+            <div class="oair-help">以下文本作为一条系统消息注入主对话；不启用的条目不会发送。可在「设置 → 自动化」关闭整个注入。</div>
+            <pre id="oair_composition_main_text" class="oair-composition-text" tabindex="0"></pre>
+            <div id="oair_composition_main_skipped" class="oair-preview-skipped" hidden></div>
+          </div>
+
+          <div id="oair_profile_preview" class="oair-profile-preview oair-card" hidden></div>
+        </div>
+      </details>
     </div>
   </div>
 
-    </div>
-    <div id="oair_prompt_summary" hidden>  <div class="oair-section" data-oair-section="context-prompt">
-    <div class="oair-section-title">4. 从上下文整理提示词（可选）</div>
-    <div class="oair-grid-2">
-      <div class="oair-field">
-        <label>整理预设</label>
-        <select id="oair_summary_profile" data-oair-setting="summaryProfileId"></select>
-      </div>
-      <div class="oair-field">
-        <label>补救预设（没有 &lt;pic&gt; 标签时）</label>
-        <select id="oair_fallback_profile" data-oair-setting="fallbackProfileId"></select>
-      </div>
-    </div>
-    <div class="oair-grid-3">
-      <div class="oair-field">
-        <label>提示词生成 API</label>
-        <select data-oair-setting="summaryApiMode">
-          <option value="tavern">酒馆当前连接</option>
-          <option value="proxy">酒馆代理预设</option>
-          <option value="custom">额外 API</option>
-        </select>
-      </div>
-      <div class="oair-field">
-        <label>代理预设名</label>
-        <input data-oair-setting="summaryProxyPreset" placeholder="MyProxy">
-      </div>
-      <div class="oair-field">
-        <label>模型覆盖</label>
-        <input data-oair-setting="summaryModel" placeholder="留空则不覆盖">
-      </div>
-    </div>
-    <div class="oair-grid-2">
-      <div class="oair-field">
-        <label>额外 API 地址</label>
-        <input data-oair-setting="summaryApiUrl" placeholder="https://api.example.com/v1">
-      </div>
-      <div class="oair-field">
-        <label>额外 API 密钥</label>
-        <input data-oair-setting="summaryApiKey" placeholder="sk-...">
-      </div>
-    </div>
-    <div class="oair-grid-3">
-      <div class="oair-field">
-        <label>API source</label>
-        <input data-oair-setting="summarySource" placeholder="openai">
-      </div>
-      <div class="oair-field">
-        <label>聊天历史条数</label>
-        <input data-oair-setting="summaryMaxChatHistory" type="number" min="1" step="1">
-      </div>
-      <div class="oair-field">
-        <label>世界书激活条目上限</label>
-        <input data-oair-setting="summaryWorldbookEntryLimit" type="number" min="0" step="1">
-      </div>
-    </div>
-    <div class="oair-btn-row">
-      <button id="oair_btn_edit_profiles" class="oair-btn secondary" type="button">编辑预设</button>
-      <button id="oair_btn_preview_profile" class="oair-btn secondary" type="button">预览当前预设</button>
-    </div>
-    <div class="oair-help">整理和补救各自选一个预设，预设决定发给 AI 的 Prompt 顺序、内容和角色。预设里可以插入角色卡、世界书激活片段、聊天记录、聊天变量和本次回复这些内置素材条目。「预览当前预设」按「生图模型 → 生图测试」的聊天楼层组装一遍消息，预览的是编辑器里正在选中的那个预设，只看结果，不会调用 AI。</div>
-
-    <div id="oair_profile_editor" class="oair-profile-editor" hidden>
-      <div class="oair-grid-2">
-        <div class="oair-field">
-          <label>正在编辑的预设</label>
-          <select id="oair_profile_select"></select>
-        </div>
-        <div class="oair-field">
-          <label>预设名称</label>
-          <input id="oair_profile_name" placeholder="预设名称">
-        </div>
-      </div>
-      <div class="oair-btn-row">
-        <button id="oair_profile_new" class="oair-btn secondary" type="button">新建预设</button>
-        <button id="oair_profile_copy" class="oair-btn secondary" type="button">复制为副本</button>
-        <button id="oair_profile_delete" class="oair-btn danger" type="button">删除预设</button>
-        <button id="oair_profile_export" class="oair-btn secondary" type="button">导出全部</button>
-        <button id="oair_profile_import" class="oair-btn secondary" type="button">导入</button>
-        <input id="oair_profile_import_file" type="file" accept="application/json,.json" hidden>
-      </div>
-      <div class="oair-prompt-list-head">
-        <span>Prompt 顺序 <span id="oair_profile_entry_count" class="oair-badge">0</span></span>
-        <span class="oair-help">从上到下依次发送，每条都能单独开关并选择角色。左侧竖条按消息角色着色。</span>
-        <span id="oair_profile_save_state" class="oair-save-state" role="status" aria-live="polite"></span>
-      </div>
-      <div id="oair_profile_prompt_list" class="oair-prompt-list"></div>
-      <div class="oair-btn-row">
-        <button id="oair_profile_add_prompt" class="oair-btn secondary" type="button">新增 Prompt</button>
-        <button id="oair_profile_add_wording" class="oair-btn secondary" type="button">添加内置措辞规则（关闭）</button>
-        <button id="oair_profile_reset_prompts" class="oair-btn secondary" type="button">恢复默认条目</button>
-      </div>
-      <div class="oair-help">预设里可以直接写酒馆宏，例如 {{char}}、{{user}}、{{getvar::变量名}}、{{random::甲,乙}}，发送前会按当前聊天替换。另外 <code>{{image2_context}}</code> 会插入角色卡、世界书片段和最近聊天记录，<code>{{image2_reply}}</code> 会插入本次 assistant 回复正文。聊天变量属于敏感素材，只有打开「聊天变量」条目时才会读取。</div>
-    </div>
-
-    <div id="oair_profile_preview" class="oair-profile-preview" hidden></div>
-  </div>
-
-    </div>
-  </div>
   <div data-oair-tab-pane="gallery" hidden>
     <div class="oair-section" data-oair-section="generated-gallery">
-      <div class="oair-section-title">生成图库 <span id="oair_gallery_count" class="oair-badge">0</span>
+      <div class="oair-section-title">生成图库 <span id="oair_gallery_count" class="oair-pill">0</span>
         <span class="oair-gallery-actions">
           <button id="oair_gallery_clear" class="oair-btn secondary" type="button">清除筛选</button>
           <button id="oair_gallery_refresh" class="oair-btn secondary" type="button">刷新</button>
@@ -357,98 +205,306 @@
         <label class="oair-field">日期至<input type="date" id="oair_gallery_to" data-gallery-filter></label>
       </div>
       <div id="oair_gallery_chips" class="oair-gallery-chips" hidden></div>
-      <div class="oair-btn-row oair-gallery-selection">
+      <div class="oair-toolbar oair-gallery-selection">
         <label><input id="oair_gallery_select_all" type="checkbox" disabled> 全选</label>
         <button id="oair_gallery_download" class="oair-btn secondary" type="button" disabled>下载所选</button>
       </div>
       <div id="oair_generated_gallery"></div>
     </div>
   </div>
+
   <div data-oair-tab-pane="references" hidden>
-    <div class="oair-section" data-oair-section="reference-settings">
-      <div class="oair-section-title">参考图设置</div>
-      <label class="oair-check"><input data-oair-setting="referenceEnabled" type="checkbox">匹配生图描述中的角色名和别名，自动附加角色参考图</label>
-      <label class="oair-check"><input data-oair-setting="referenceCaseSensitive" type="checkbox">角色名匹配区分大小写</label>
-      <div class="oair-field">
-        <label for="oair_reference_default_style">全局角色参考图预设</label>
-        <input id="oair_reference_default_style" data-oair-setting="referenceDefaultStyle" type="text" placeholder="留空使用默认预设">
+    <div class="oair-page-head">
+      <div class="oair-segmented" role="tablist" aria-label="参考图类型">
+        <button class="active" data-reference-tab="characters" role="tab" aria-selected="true" type="button">角色 <span id="oair_reference_character_count" class="oair-pill">0</span></button>
+        <button data-reference-tab="styles" role="tab" aria-selected="false" type="button">画风 <span id="oair_reference_style_count" class="oair-pill">0</span></button>
       </div>
-      <div class="oair-grid-2">
-        <div class="oair-field">
-          <label>最多匹配角色数</label>
-          <input data-oair-setting="referenceMaxCharacters" type="number" min="1" max="8" step="1">
+      <button id="oair_reference_new" class="oair-btn" type="button">新建角色</button>
+    </div>
+    <div class="oair-page-note">角色参考图按画面描述中的角色名和别名匹配；画风参考图用于当前聊天，匹配和发送上限在「设置 → 参考图匹配」中调整。</div>
+
+    <div id="oair_reference_draft" class="oair-reference-draft" hidden>
+      <section id="oair_reference_character_draft" class="oair-card oair-ref-card oair-ref-card--draft" hidden>
+        <div class="oair-card-head">
+          <div class="oair-card-title"><strong>新建角色</strong></div>
+          <div class="oair-card-actions">
+            <button id="oair_btn_cancel_reference_character" class="oair-link" type="button">取消</button>
+          </div>
         </div>
-        <div class="oair-field">
-          <label>每角色最多参考图数</label>
-          <input data-oair-setting="referenceImagesPerCharacter" type="number" min="1" max="8" step="1">
+        <div class="oair-card-body">
+          <div class="oair-grid-2">
+            <label class="oair-field"><span>角色名</span><input id="oair_reference_new_name" placeholder="例如：林月"></label>
+            <label class="oair-field"><span>别名（用逗号分隔）</span><input id="oair_reference_new_aliases" placeholder="例如：月月、Lin Yue"></label>
+          </div>
+          <div class="oair-toolbar">
+            <button id="oair_btn_add_reference_character" class="oair-btn" type="button">新建角色</button>
+          </div>
         </div>
-      </div>
-      <div class="oair-grid-2">
-        <div class="oair-field">
-          <label>单图上限（MB）</label>
-          <input data-oair-setting="referenceMaxImageMB" type="number" min="1" max="32" step="1">
-        </div>
-        <div class="oair-field">
-          <label>压缩后的最长边（像素）</label>
-          <input data-oair-setting="referenceMaxDimension" type="number" min="512" max="4096" step="128">
-        </div>
-      </div>
-      <div class="oair-btn-row"><button id="oair_btn_save_reference_settings" class="oair-btn" type="button">保存参考图设置</button></div>
+      </section>
+      <section id="oair_reference_style_draft" class="oair-card oair-ref-card oair-ref-card--draft" hidden></section>
     </div>
 
-    <div class="oair-section" data-oair-section="reference-create">
-      <div class="oair-section-title">新建角色参考区</div>
-      <div class="oair-grid-2">
-        <div class="oair-field">
-          <label>角色名</label>
-          <input id="oair_reference_new_name" placeholder="例如：林月">
-        </div>
-        <div class="oair-field">
-          <label>别名（逗号分隔）</label>
-          <input id="oair_reference_new_aliases" placeholder="例如：月月, Lin Yue">
-        </div>
-      </div>
-      <div class="oair-btn-row">
-        <button id="oair_btn_add_reference_character" class="oair-btn" type="button">新建角色</button>
-      </div>
-    </div>
-
-    <div class="oair-section" data-oair-section="reference-library">
-      <div class="oair-section-title">角色参考区 <span class="oair-badge" id="oair_reference_character_count">0</span></div>
+    <div id="oair_reference_character_pane" data-reference-pane="characters">
       <div id="oair_reference_character_list" class="oair-reference-list"></div>
     </div>
-    <div class="oair-section" data-oair-section="style-references">
-      <div class="oair-section-title">风格预设</div>
-        <details class="oair-request-preview" id="oair_style_reference_create">
-        <summary>新增风格预设</summary>
-        <div id="oair_style_reference_new"></div>
-      </details>
+    <div id="oair_reference_style_pane" data-reference-pane="styles" hidden>
       <div id="oair_style_reference_list" class="oair-reference-list"></div>
-      <template id="oair_style_reference_editor">
-        <form class="oair-reference-card">
-          <fieldset class="oair-style-reference-fields">
-            <label class="oair-field">风格名称<input name="name" placeholder="例如：像素风格" required></label>
-            <label class="oair-field">风格描述（可选）<textarea name="description" rows="3" placeholder="例如：有限色板、清晰像素边缘、少量抖动纹理"></textarea></label>
-            <div class="oair-btn-row oair-style-reference-picker">
-              <button class="oair-btn secondary" data-style-reference-pick type="button">选择风格图片</button>
-              <span class="oair-help" data-style-reference-selection role="status" tabindex="0">可粘贴剪贴板中的图片</span>
-              <input type="file" name="image" accept="image/*" multiple hidden>
-            </div>
-            <div class="oair-btn-row">
-              <button class="oair-btn" type="submit">保存风格预设</button>
-              <button class="oair-btn danger" data-style-reference-remove type="button" hidden>删除风格预设</button>
-            </div>
-          </fieldset>
-        </form>
-      </template>
     </div>
-    <div class="oair-section" data-oair-section="reference-backup">
-      <div class="oair-section-title">参考图库备份</div>
-      <div class="oair-btn-row">
-        <button id="oair_btn_import_reference_library" class="oair-btn secondary" type="button">导入图库</button>
-        <button id="oair_btn_export_reference_library" class="oair-btn secondary" type="button">导出全部</button>
-        <input id="oair_reference_import_file" type="file" accept="application/json,.json" hidden>
+
+    <div class="oair-card oair-backup-card">
+      <div class="oair-card-head">
+        <div class="oair-card-title"><strong>参考图库备份</strong></div>
       </div>
+      <div class="oair-card-body">
+        <div class="oair-toolbar">
+          <button id="oair_btn_import_reference_library" class="oair-btn secondary" type="button">导入图库</button>
+          <button id="oair_btn_export_reference_library" class="oair-btn secondary" type="button">导出全部</button>
+          <input id="oair_reference_import_file" type="file" accept="application/json,.json" hidden>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div data-oair-tab-pane="settings" hidden>
+    <div class="oair-settings-columns">
+      <div class="oair-settings-column">
+        <div class="oair-section" data-oair-section="settings-automation">
+          <div class="oair-section-title">自动化</div>
+          <label class="oair-check"><input data-oair-setting="injectMainPrompt" type="checkbox">正常对话前自动注入 Image Hub 规则</label>
+          <label class="oair-check"><input data-oair-setting="processAssistantMessages" type="checkbox">监听 assistant 回复并自动生图</label>
+          <label class="oair-check"><input data-oair-setting="delayAutoImageOneReply" type="checkbox">延后一条 assistant 回复生图</label>
+          <label class="oair-check"><input data-oair-setting="autoFallbackWhenNoPic" type="checkbox">没有 &lt;pic&gt; 标签时自动补救生成提示词</label>
+          <label class="oair-check"><input data-oair-setting="removePicTag" type="checkbox">提取后移除 &lt;pic&gt; 标签</label>
+          <label class="oair-field">
+            <span>自动生图完成后</span>
+            <select data-oair-setting="appendImageToMessage">
+              <option value="embed">保存到图库并嵌入消息</option>
+              <option value="gallery">仅保存到图库，不嵌入</option>
+            </select>
+          </label>
+          <button class="oair-link" data-open-prompt="main" type="button">编辑主对话提示词组合</button>
+        </div>
+
+        <div class="oair-section" data-oair-section="settings-extraction">
+          <div class="oair-section-title">提取与替换</div>
+          <div class="oair-field">
+            <label>提取提示词正则</label>
+            <textarea data-oair-setting="extractionRegex" rows="3" placeholder='/&lt;pic[^&gt;]*prompt="([^"]+)"[^&gt;]*&gt;/g'></textarea>
+          </div>
+          <div class="oair-field">
+            <label>返回图片正则回退</label>
+            <textarea data-oair-setting="responseImageRegex" rows="2" placeholder='/!\\[[^\\]]*\\]\\(([^)\\s]+)\\)/g'></textarea>
+          </div>
+        </div>
+
+        <div class="oair-section" data-oair-section="settings-reference-match">
+          <div class="oair-section-title">参考图匹配</div>
+          <label class="oair-check"><input data-oair-setting="referenceEnabled" type="checkbox">匹配画面描述中的角色名和别名，自动附加角色参考图</label>
+          <label class="oair-check"><input data-oair-setting="referenceCaseSensitive" type="checkbox">角色名匹配区分大小写</label>
+          <div class="oair-field">
+            <label for="oair_reference_default_style">全局角色参考图预设</label>
+            <input id="oair_reference_default_style" data-oair-setting="referenceDefaultStyle" type="text" placeholder="留空使用默认预设">
+          </div>
+          <div class="oair-grid-2">
+            <div class="oair-field">
+              <label>最多匹配角色数</label>
+              <input data-oair-setting="referenceMaxCharacters" type="number" min="1" max="8" step="1">
+            </div>
+            <div class="oair-field">
+              <label>每角色最多参考图数</label>
+              <input data-oair-setting="referenceImagesPerCharacter" type="number" min="1" max="8" step="1">
+            </div>
+          </div>
+          <div class="oair-grid-2">
+            <div class="oair-field">
+              <label>单图上限（MB）</label>
+              <input data-oair-setting="referenceMaxImageMB" type="number" min="1" max="32" step="1">
+            </div>
+            <div class="oair-field">
+              <label>压缩后的最长边（像素）</label>
+              <input data-oair-setting="referenceMaxDimension" type="number" min="512" max="4096" step="128">
+            </div>
+          </div>
+          <div class="oair-help">参考图库和上传入口在「参考图」页，这里只调整匹配与压缩参数。</div>
+        </div>
+      </div>
+
+      <div class="oair-settings-column">
+        <div class="oair-section" data-oair-section="settings-backend">
+          <div class="oair-section-title">图片后端</div>
+          <div class="oair-field">
+            <label>服务地址</label>
+            <input data-oair-setting="serviceUrl" placeholder="http://127.0.0.1:8199/v1/images/generations">
+          </div>
+          <div class="oair-grid-2">
+            <div class="oair-field">
+              <label>API 密钥</label>
+              <div class="oair-secret-field">
+                <input data-oair-setting="apiKey" type="password" placeholder="sk-any" autocomplete="off">
+                <button class="oair-btn secondary oair-reveal" data-reveal-secret="apiKey" type="button" aria-pressed="false">显示</button>
+              </div>
+            </div>
+            <div class="oair-field">
+              <label>模型</label>
+              <input data-oair-setting="model" placeholder="any">
+            </div>
+          </div>
+          <div class="oair-field">
+            <label>自定义请求头</label>
+            <div id="oair_image_headers"></div>
+            <div class="oair-toolbar"><button id="oair_header_add" class="oair-btn secondary" type="button">新建请求头</button></div>
+            <div class="oair-help">同名请求头忽略大小写并覆盖自动值。API 密钥自动生成 Bearer 鉴权；multipart 图生图请勿设置 Content-Type，由浏览器生成上传 boundary。</div>
+          </div>
+          <div class="oair-field">
+            <label>超时（毫秒）</label>
+            <input data-oair-setting="timeoutMs" type="number" min="1000" step="1000">
+          </div>
+          <div class="oair-grid-2">
+            <div class="oair-field">
+              <label>图片数量（张）</label>
+              <input data-oair-setting="imageN" type="number" min="1" step="1">
+            </div>
+            <div class="oair-field">
+              <label>图片尺寸（如 1024x1024）</label>
+              <input data-oair-setting="imageSize" placeholder="1024x1024">
+            </div>
+          </div>
+          <div class="oair-grid-3">
+            <div class="oair-field">
+              <label>最大请求次数</label>
+              <input data-oair-setting="retryMaxAttempts" type="number" min="1" step="1">
+            </div>
+            <div class="oair-field">
+              <label>重试间隔（毫秒）</label>
+              <input data-oair-setting="retryDelayMs" type="number" min="0" step="1000">
+            </div>
+            <div class="oair-field">
+              <label>重试状态码</label>
+              <input data-oair-setting="retryStatuses" placeholder="429,500,502,503,504">
+            </div>
+          </div>
+          <div class="oair-field">
+            <label>额外请求体 JSON（可选）</label>
+            <textarea data-oair-setting="extraBody" rows="3" placeholder='{"size":"1024x1024"}'></textarea>
+          </div>
+          <div class="oair-help">如果服务地址包含 /chat/completions，脚本会自动用 messages 请求体；否则用 images/generations 的 prompt 请求体。返回会优先解析 data/media/url/b64_json，再用下面的图片正则回退。</div>
+          <details class="oair-request-preview">
+            <summary>图生图请求参数</summary>
+            <div class="oair-grid-2">
+              <div class="oair-field">
+                <label>参考图请求模式</label>
+                <select data-oair-setting="referenceRequestMode">
+                  <option value="auto">自动判断</option>
+                  <option value="multipart-edit">Multipart /images/edits</option>
+                  <option value="chat-multimodal">Chat 多模态 image_url</option>
+                  <option value="json-reference">JSON 参考图字段</option>
+                </select>
+              </div>
+              <div class="oair-field">
+                <label>多模态图片 detail</label>
+                <select data-oair-setting="referenceImageDetail">
+                  <option value="high">high</option>
+                  <option value="auto">auto</option>
+                  <option value="low">low</option>
+                </select>
+              </div>
+            </div>
+            <div class="oair-field">
+              <label>图生图专用服务地址（留空沿用普通服务地址）</label>
+              <input data-oair-setting="referenceServiceUrl" placeholder="例如：http://127.0.0.1:8199/v1/images/edits">
+            </div>
+            <div class="oair-field">
+              <label>JSON 参考图字段名</label>
+              <input data-oair-setting="referenceJsonField" placeholder="images">
+            </div>
+          </details>
+          <div class="oair-toolbar">
+            <button class="oair-link" data-open-prompt="image" type="button">编辑生图模板</button>
+          </div>
+          <div class="oair-toolbar">
+            <button id="oair_config_export" class="oair-btn secondary" type="button">导出生图配置</button>
+            <button id="oair_config_import" class="oair-btn secondary" type="button">导入生图配置</button>
+            <input id="oair_config_file" type="file" accept="application/json,.json" hidden>
+          </div>
+          <label class="oair-check"><input id="oair_config_secrets" type="checkbox" checked>导出时包含密钥和请求头</label>
+          <div class="oair-help">勾选时文件包含明文 API 密钥和全部自定义请求头。取消勾选后省略这两项，导入时保留设备上已有的值。配置包含生图和图生图参数及生图模板，不含提示词整理 API、整理预设和参考图库。</div>
+          <div id="oair_config_preview" hidden>
+            <div id="oair_config_summary" class="oair-help" role="status" aria-live="polite"></div>
+            <div class="oair-toolbar">
+              <button id="oair_config_apply" class="oair-btn" type="button">应用配置</button>
+              <button id="oair_config_cancel" class="oair-btn secondary" type="button">取消</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="oair-section" data-oair-section="settings-summary-api">
+          <div class="oair-section-title">整理 API</div>
+          <div class="oair-grid-3">
+            <div class="oair-field">
+              <label>提示词生成 API</label>
+              <select data-oair-setting="summaryApiMode">
+                <option value="tavern">酒馆当前连接</option>
+                <option value="proxy">酒馆代理预设</option>
+                <option value="custom">额外 API</option>
+              </select>
+            </div>
+            <div class="oair-field">
+              <label>代理预设名</label>
+              <input data-oair-setting="summaryProxyPreset" placeholder="MyProxy">
+            </div>
+            <div class="oair-field">
+              <label>模型覆盖</label>
+              <input data-oair-setting="summaryModel" placeholder="留空则不覆盖">
+            </div>
+          </div>
+          <div class="oair-grid-2">
+            <div class="oair-field">
+              <label>额外 API 地址</label>
+              <input data-oair-setting="summaryApiUrl" placeholder="https://api.example.com/v1">
+            </div>
+            <div class="oair-field">
+              <label>额外 API 密钥</label>
+              <div class="oair-secret-field">
+                <input data-oair-setting="summaryApiKey" type="password" placeholder="sk-..." autocomplete="off">
+                <button class="oair-btn secondary oair-reveal" data-reveal-secret="summaryApiKey" type="button" aria-pressed="false">显示</button>
+              </div>
+            </div>
+          </div>
+          <div class="oair-grid-3">
+            <div class="oair-field">
+              <label>API source</label>
+              <input data-oair-setting="summarySource" placeholder="openai">
+            </div>
+            <div class="oair-field">
+              <label>聊天历史条数</label>
+              <input data-oair-setting="summaryMaxChatHistory" type="number" min="1" step="1">
+            </div>
+            <div class="oair-field">
+              <label>世界书激活条目上限</label>
+              <input data-oair-setting="summaryWorldbookEntryLimit" type="number" min="0" step="1">
+            </div>
+          </div>
+          <div class="oair-help">整理与补救预设的选择和内容在「提示词 → 整理与补救」中编辑，这里只配置发送请求时使用的 API。</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="oair-section" data-oair-section="settings-diagnostics">
+      <div class="oair-section-title">诊断</div>
+      <div class="oair-toolbar oair-diagnostics-bar">
+        <span id="oair_elapsed">耗时：-</span>
+        <button id="oair_btn_clear_log" class="oair-btn secondary" type="button">清空日志</button>
+        <button id="oair_btn_copy_log" class="oair-btn secondary" type="button">复制日志</button>
+      </div>
+      <details class="oair-request-preview">
+        <summary>请求结构（脱敏；隐藏凭据与图片数据）</summary>
+        <pre id="oair_composition_request" class="oair-composition-text" tabindex="0"></pre>
+      </details>
+      <div id="oair_log_list"></div>
+    </div>
+
+    <div class="oair-save-bar">
+      <button id="oair_btn_save" class="oair-btn" type="button">保存设置</button>
     </div>
   </div>
 </div>

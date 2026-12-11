@@ -67,7 +67,7 @@ export const MATERIAL_NOTICE = [
   '不要使用酒馆当前预设里的写作规则；这里只需要一条 image2 绘图提示词。',
 ].join('\n');
 
-// 第 4 步能读取的上下文素材。顺序决定默认预设里内置条目的排列。
+// 整理与补救能读取的上下文素材。顺序决定默认预设里内置条目的排列。
 export const CONTEXT_SECTIONS = [
   { section: 'reply', name: '本次 assistant 回复', role: 'user', enabled: true },
   { section: 'character', name: '角色卡', role: 'user', enabled: true },

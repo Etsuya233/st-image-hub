@@ -5,24 +5,24 @@ export const PROMPT_KINDS = { text: '文字' };
 
 // 主模型注入仍使用可排序的文字条目。
 export function validatePromptProfiles(profiles, activeId) {
-  if (!Array.isArray(profiles) || !profiles.length) throw new Error('请至少保留一个 Prompt 组合');
+  if (!Array.isArray(profiles) || !profiles.length) throw new Error('请至少保留一个提示词组合');
   const ids = new Set();
   for (const profile of profiles) {
-    if (!profile || typeof profile.id !== 'string' || !profile.id || typeof profile.name !== 'string' || !profile.name.trim() || !Array.isArray(profile.entries)) throw new Error('Prompt 组合需要 ID、名称和条目列表');
-    if (ids.has(profile.id)) throw new Error('Prompt 组合 ID 重复');
+    if (!profile || typeof profile.id !== 'string' || !profile.id || typeof profile.name !== 'string' || !profile.name.trim() || !Array.isArray(profile.entries)) throw new Error('提示词组合需要 ID、名称和条目列表');
+    if (ids.has(profile.id)) throw new Error('提示词组合 ID 重复');
     ids.add(profile.id);
     const entryIds = new Set();
     for (const entry of profile.entries) {
-      if (!entry || typeof entry.id !== 'string' || !entry.id || typeof entry.name !== 'string' || !entry.name.trim() || typeof entry.enabled !== 'boolean' || typeof entry.content !== 'string') throw new Error('Prompt 条目的名称或开关无效');
+      if (!entry || typeof entry.id !== 'string' || !entry.id || typeof entry.name !== 'string' || !entry.name.trim() || typeof entry.enabled !== 'boolean' || typeof entry.content !== 'string') throw new Error('提示词条目的名称或开关无效');
       if (entry.kind !== 'text' || entry.condition !== 'always') throw new Error('主模型组合只支持文字条目');
-      if (entryIds.has(entry.id)) throw new Error('Prompt 条目 ID 重复');
+      if (entryIds.has(entry.id)) throw new Error('提示词条目 ID 重复');
       entryIds.add(entry.id);
-      if (entry.placement != null && !['append', 'prepend'].includes(entry.placement)) throw new Error('Prompt 插入位置无效');
-      if (entry.separator != null && typeof entry.separator !== 'string') throw new Error('Prompt 分隔符无效');
-      if (entry.trimOutput != null && typeof entry.trimOutput !== 'boolean') throw new Error('Prompt 条目去空白选项无效');
+      if (entry.placement != null && !['append', 'prepend'].includes(entry.placement)) throw new Error('提示词插入位置无效');
+      if (entry.separator != null && typeof entry.separator !== 'string') throw new Error('提示词分隔符无效');
+      if (entry.trimOutput != null && typeof entry.trimOutput !== 'boolean') throw new Error('提示词条目去空白选项无效');
     }
   }
-  if (!ids.has(activeId)) throw new Error('找不到当前选中的 Prompt 组合');
+  if (!ids.has(activeId)) throw new Error('找不到当前选中的提示词组合');
 }
 
 // 主模型宏按原样交给酒馆，不使用生图模板的变量。
@@ -72,7 +72,7 @@ export function migratePromptCompositions(settings, saved = settings) {
 
 export function activePromptProfile(settings) {
   const profile = settings.mainPromptProfiles?.find(item => item.id === settings.activeMainPromptProfileId);
-  if (!profile) throw new Error('找不到当前选中的 Prompt 组合');
+  if (!profile) throw new Error('找不到当前选中的提示词组合');
   return profile;
 }
 

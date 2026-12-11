@@ -54,9 +54,12 @@ const state = {
   renderLogsQueued: false,
   renderStepsQueued: false,
   busyButtons: new Set(),
-  activeTab: 'main',
+  activeTab: 'generate',
   editingProfileId: null,
   expandedPromptEntries: new Set(),
+  referenceTab: 'characters',
+  referenceDraft: null,
+  referenceEditing: null,
   referenceDb: null,
   referenceImages: new Map(),
   panelPosition: null,
@@ -275,6 +278,174 @@ function renderLogs() {
   }
 }
 
+const SUMMARY_API_MODE_LABELS = { tavern: '酒馆当前连接', proxy: '酒馆代理预设', custom: '额外 API' };
+const REQUEST_MODE_LABELS = {
+  'text-only': '文生图',
+  'multipart-edit': 'Multipart /images/edits',
+  'chat-multimodal': 'Chat 多模态',
+  'json-reference': 'JSON 参考图字段',
+};
+
+function readOverviewFloor() {
+  const { chat } = SillyTavern.getContext();
+  const raw = q('#oair_test_message')?.value?.trim() ?? '';
+  const messageId = raw === '' ? getLastAssistantMessageId() : Number(raw);
+  if (messageId == null) return { error: '当前聊天没有 assistant 楼层，请填写楼层或直接输入画面描述。' };
+  if (!Number.isInteger(messageId) || messageId < 0 || messageId >= chat.length) {
+    return { error: `楼层号无效：${raw || messageId}（当前共 ${chat.length} 楼，从 0 开始）。` };
+  }
+  const message = tavern.getChatMessages(messageId)[0];
+  if (!message) return { error: `楼层 ${messageId} 不存在。` };
+  return { messageId, message, usedDefault: raw === '' };
+}
+
+function computeGeneratePreview() {
+  const settings = state.settings;
+  const typed = String(q('#oair_test_prompt')?.value ?? '').trim();
+  const floor = readOverviewFloor();
+  let prompt = typed;
+  let promptSource = typed ? 'manual' : 'none';
+  let extractedCount = 0;
+  if (!prompt && floor.message) {
+    const extracted = extractPicPrompts(floor.message.message || '', {
+      extractionRegex: settings.extractionRegex,
+      silent: true,
+    });
+    extractedCount = extracted.prompts.length;
+    prompt = extracted.prompts[0] || '';
+    promptSource = prompt ? 'floor' : 'none';
+  }
+  const referenceContext = resolveReferenceContext(prompt, settings);
+  return { prompt, promptSource, floor, extractedCount, referenceContext };
+}
+
+function makeOverviewRow({ label, status, tone = '', value, link }) {
+  const row = makeEl('div');
+  row.className = 'oair-overview-row';
+  const statePill = makeEl('span');
+  statePill.className = 'oair-pill oair-overview-state';
+  if (tone) statePill.dataset.tone = tone;
+  statePill.textContent = status;
+  const body = makeEl('div');
+  body.className = 'oair-overview-body';
+  const title = makeEl('strong');
+  title.textContent = label;
+  const detail = makeEl('span');
+  detail.className = 'oair-overview-value';
+  detail.textContent = value;
+  body.append(title, detail);
+  row.append(statePill, body);
+  if (link) {
+    const edit = makeEl('button');
+    edit.type = 'button';
+    edit.className = 'oair-link';
+    edit.textContent = '编辑';
+    edit.dataset.openTab = link.tab;
+    if (link.prompt) edit.dataset.openPrompt = link.prompt;
+    if (link.referenceTab) edit.dataset.referenceTab = link.referenceTab;
+    if (link.section) edit.dataset.focusSection = link.section;
+    row.append(edit);
+  }
+  return row;
+}
+
+// 流程概览只读现有设置、参考图匹配和模板选择，不调用模型，也不另写一套判断。
+function renderGenerateOverview() {
+  const box = q('#oair_generate_overview');
+  if (!box || !state.settings) return;
+  const settings = state.settings;
+  const preview = computeGeneratePreview();
+  const { floor, referenceContext } = preview;
+  const fallbackProfile = getFallbackProfile();
+  const summaryProfile = getSummaryProfile();
+  const template = activeImagePromptTemplate(settings);
+  const fixedStyle = captureFixedStyle();
+  const mode = resolveReferenceRequestMode(Boolean(referenceContext.images.length), settings);
+  const rows = [];
+
+  let extractionStatus = '待运行';
+  let extractionTone = '';
+  let extractionValue = '';
+  if (preview.promptSource === 'manual') {
+    extractionStatus = '跳过';
+    extractionTone = 'muted';
+    extractionValue = '已填写画面描述，生成时不再从聊天楼层提取。';
+  } else if (preview.promptSource === 'floor') {
+    const name = floor.message.name || floor.message.role || 'assistant';
+    extractionValue = `未填写描述，生成时从第 ${floor.messageId} 楼（${name}）按提取提示词正则读取；当前匹配 ${preview.extractedCount} 条提示词。`;
+  } else {
+    extractionStatus = '不可用';
+    extractionTone = 'warn';
+    extractionValue = floor.error || `第 ${floor.messageId} 楼没有匹配到提示词，请填写画面描述。`;
+  }
+  rows.push({
+    label: '提取提示词', status: extractionStatus, tone: extractionTone, value: extractionValue,
+    link: { tab: 'settings', section: 'settings-extraction' },
+  });
+
+  const fallbackOn = Boolean(settings.autoFallbackWhenNoPic);
+  rows.push({
+    label: '补救与整理',
+    status: fallbackOn ? '启用' : '关闭',
+    tone: fallbackOn ? '' : 'muted',
+    value: `自动补救：${fallbackOn ? '开' : '关'} · 补救预设：${fallbackProfile?.name || '未找到'} · 整理预设：${summaryProfile?.name || '未找到'} · 整理 API：${SUMMARY_API_MODE_LABELS[settings.summaryApiMode] || settings.summaryApiMode}`,
+    link: { tab: 'prompts', prompt: 'summary' },
+  });
+
+  if (!settings.referenceEnabled) {
+    rows.push({
+      label: '角色参考', status: '关闭', tone: 'muted',
+      value: '角色参考图匹配已关闭。',
+      link: { tab: 'references', referenceTab: 'characters' },
+    });
+  } else if (!preview.prompt) {
+    rows.push({
+      label: '角色参考', status: '等待描述', tone: 'muted',
+      value: `最多 ${referenceCharacterLimit(settings)} 个角色，每个造型最多发送 ${Math.max(1, Number(settings.referenceImagesPerCharacter) || 1)} 张；填写描述后显示匹配结果。`,
+      link: { tab: 'references', referenceTab: 'characters' },
+    });
+  } else if (!referenceContext.characters.length) {
+    rows.push({
+      label: '角色参考', status: '无匹配', tone: 'muted',
+      value: `没有角色名或别名命中画面描述；最多 ${referenceCharacterLimit(settings)} 个角色，每个造型最多发送 ${Math.max(1, Number(settings.referenceImagesPerCharacter) || 1)} 张。`,
+      link: { tab: 'references', referenceTab: 'characters' },
+    });
+  } else {
+    const names = referenceContext.characters
+      .map(character => `${character.name}（${character.imageCount} 张）`)
+      .join('、');
+    rows.push({
+      label: '角色参考', status: '已匹配',
+      value: `${names} · 共发送 ${referenceContext.images.filter(image => image.kind !== 'style').length} 张`,
+      link: { tab: 'references', referenceTab: 'characters' },
+    });
+  }
+
+  rows.push({
+    label: '画风参考',
+    status: fixedStyle ? '已选择' : '未选择',
+    tone: fixedStyle ? '' : 'muted',
+    value: fixedStyle ? `${fixedStyle.name} · ${fixedStyle.images.length} 张样图` : '当前聊天没有选择画风。',
+    link: { tab: 'references', referenceTab: 'styles' },
+  });
+
+  rows.push({
+    label: '生图模板',
+    status: '使用中',
+    value: `${template.name} · ${template.id === 'default' ? '内置模板只读' : '自定义模板'}`,
+    link: { tab: 'prompts', prompt: 'image' },
+  });
+
+  rows.push({
+    label: '请求与保存',
+    status: '就绪',
+    value: `${settings.model || '未填写模型'} · ${Math.max(1, Number(settings.imageN) || 1)} 张 · ${settings.imageSize || '默认尺寸'} · ${REQUEST_MODE_LABELS[mode] || mode} · 自动生图${settings.appendImageToMessage ? '保存到图库并嵌入消息' : '仅保存到图库'}；手动生成只保存图库`,
+    link: { tab: 'settings', section: 'settings-backend' },
+  });
+
+  box.replaceChildren(...rows.map(makeOverviewRow));
+}
+
 function parseRegexFromSetting(setting, fallback, { silent = false } = {}) {
   const raw = String(setting || '').trim();
   try {
@@ -345,7 +516,7 @@ function normalizeReferenceStyle(value) {
 }
 
 function referenceStyleLabel(style) {
-  return style || '默认（留空）';
+  return style || '默认造型（留空）';
 }
 
 function normalizeReferenceCharacter(character = {}) {
@@ -703,7 +874,7 @@ function buildImageRequest(
     : matchedReferences;
   const composition = imagePromptComposition(prompt, settings, referenceContext, imageTemplate);
   const finalPrompt = composition.text;
-  if (!finalPrompt.trim()) throw new Error('生图模板展开后的 Prompt 为空');
+  if (!finalPrompt.trim()) throw new Error('生图模板展开后的提示词为空');
   const n = Math.max(1, Number(settings.imageN) || 1);
   const url = hasReferences && settings.referenceServiceUrl
     ? settings.referenceServiceUrl
@@ -1002,7 +1173,7 @@ function buildLightboxMeta(doc, meta, prompt) {
     for (const [label, value] of meta.fields) fields.append(lightboxField(doc, label, value));
     aside.append(fields);
   }
-  for (const [label, value] of [['原始 Prompt', prompt], ['提交 Prompt', meta.submittedPrompt]]) {
+  for (const [label, value] of [['原始提示词', prompt], ['提交提示词', meta.submittedPrompt]]) {
     if (!value) continue;
     const block = doc.createElement('div');
     block.className = 'oair-lightbox-block';
@@ -1245,14 +1416,14 @@ function submittedImageRequestText(request) {
 
 async function processPromptToImage(prompt, options = {}) {
   if (state.currentRun || (state.activeAutoImage && state.activeAutoImage !== options.autoJob)) {
-    throw new Error('Image Hub 正在生成图片，请等待当前任务完成');
+    throw new Error('Image Hub 正在生图，请等待当前任务完成');
   }
   const runStarted = performance.now();
   const startedAt = new Date().toISOString();
   const source = options.sourceSnapshot ?? captureSource(options.messageId);
   if (!options.keepSteps) resetSteps();
   setElapsed(NaN);
-  setStatus('正在生成图片...', 'running');
+  setStatus('正在生图…', 'running');
   state.currentRun = { started: runStarted };
 
   try {
@@ -1319,7 +1490,7 @@ async function processPromptToImage(prompt, options = {}) {
     const totalMs = performance.now() - runStarted;
     updateStep('done', 'ok', `总耗时 ${(totalMs / 1000).toFixed(2)} 秒`);
     setElapsed(totalMs);
-    setStatus('生成成功', 'ok');
+    setStatus('生图成功', 'ok');
     addLog('info', '图片生成流程完成', {
       prompt,
       imageUrl: first.url,
@@ -1336,7 +1507,7 @@ async function processPromptToImage(prompt, options = {}) {
     const totalMs = performance.now() - runStarted;
     updateStep('done', 'fail', error.message);
     setElapsed(totalMs);
-    setStatus(`生成失败：${error.message}`, 'error');
+    setStatus(`生图失败：${error.message}`, 'error');
     addLog('error', '图片生成流程失败', {
       prompt,
       error: error.message,
@@ -1537,7 +1708,7 @@ function normalizePromptEntry(source, index) {
   return {
     id: String(source.id || `prompt-${index + 1}`),
     kind: 'text',
-    name: String(source.name ?? '').trim() || `Prompt ${index + 1}`,
+    name: String(source.name ?? '').trim() || `提示词 ${index + 1}`,
     role,
     enabled: source.enabled !== false,
     content: String(source.content ?? ''),
@@ -1605,7 +1776,7 @@ function setPromptEntryEnabled(profile, entryId, enabled) {
   if (entry) entry.enabled = enabled;
 }
 
-// 第 4 步用的预设、补救用的预设都从同一个预设库里挑，各自独立选择。
+// 整理用的预设、补救用的预设都从同一个预设库里挑，各自独立选择。
 function migratePromptProfiles() {
   const settings = state.settings;
   const legacySummary = typeof settings.summaryPrompt === 'string' ? stripImagePromptWordingRules(settings.summaryPrompt) : null;
@@ -1656,6 +1827,7 @@ function writeSettingsToUi() {
     }
   });
   state.promptCompositionControls?.writeSettings();
+  if (typeof renderGenerateOverview === 'function') renderGenerateOverview();
 }
 
 function loadSettings() {
@@ -1684,6 +1856,7 @@ function saveSettings(options = {}) {
     getSettingsFromUi();
     tavern.saveSettings(state.settings);
     state.promptCompositionControls?.inputChanged();
+    if (typeof renderGenerateOverview === 'function') renderGenerateOverview();
     if (!options.silent) {
       addLog('info', '设置已保存', { settings: state.settings });
       setStatus('设置已保存', 'ok');
@@ -1742,11 +1915,12 @@ function setTestPrompt(value) {
   if (!input) return;
   input.value = value;
   state.promptCompositionControls?.inputChanged();
+  renderGenerateOverview();
 }
 
 function logTestFailure(error) {
-  addLog('error', '生图测试失败', { error: error.message, stack: error.stack });
-  setStatus(`测试失败：${error.message}`, 'error');
+  addLog('error', '生图失败', { error: error.message, stack: error.stack });
+  setStatus(`生图失败：${error.message}`, 'error');
 }
 
 async function runImageTest() {
@@ -1971,9 +2145,9 @@ async function generatePromptByScriptContext({
     if (!hasMaterial) throw new Error('没有可用于整理的上下文或消息正文');
 
     const { messages, skipped } = buildProfileMessages(profile, { sourceMessage, texts });
-    if (!messages.length) throw new Error(`预设「${profile.name}」没有可发送的 Prompt，请在「Prompt → 整理／补救模型」检查条目开关`);
+    if (!messages.length) throw new Error(`预设「${profile.name}」没有可发送的 Prompt，请在「提示词 → 整理与补救」检查条目开关`);
 
-    updateStep('prompt', 'running', sourceLabel === 'fallback' ? '正在补救生成 <pic> 提示词' : '正在调用 AI 整理提示词');
+    updateStep('prompt', 'running', sourceLabel === 'fallback' ? '正在补救生成 <pic> 提示词' : '正在调用模型整理提示词');
     addLog('info', '已按预设组装提示词请求', {
       sourceLabel,
       profile: { id: profile.id, name: profile.name },
@@ -1989,14 +2163,14 @@ async function generatePromptByScriptContext({
 
     const extracted = extractPicPrompts(result || '');
     const prompt = (extracted.prompts[0] || String(result || '').replace(/^["“]|["”]$/g, '').trim()).trim();
-    if (!prompt) throw new Error('AI 没有返回可用绘图提示词');
+    if (!prompt) throw new Error('模型没有返回可用绘图提示词');
 
     const elapsedMs = performance.now() - started;
     updateStep('prompt', 'ok', clip(prompt, 160));
     updateStep('done', 'ok', `提示词生成完成，耗时 ${(elapsedMs / 1000).toFixed(2)} 秒`);
     setElapsed(elapsedMs);
     setStatus(sourceLabel === 'fallback' ? '补救提示词生成成功' : '提示词生成成功', 'ok');
-    addLog('info', sourceLabel === 'fallback' ? '已补救生成绘图提示词' : 'AI 已生成绘图提示词', {
+    addLog('info', sourceLabel === 'fallback' ? '已补救生成绘图提示词' : '模型已生成绘图提示词', {
       sourceLabel,
       profile: { id: profile.id, name: profile.name },
       rawResult: result,
@@ -2103,8 +2277,10 @@ function createReferenceCharacter() {
   persistReferenceSettings();
   if (nameInput) nameInput.value = '';
   if (aliasInput) aliasInput.value = '';
+  state.referenceDraft = null;
+  state.referenceTab = 'characters';
   renderReferenceLibrary();
-  setStatus(`已新建角色参考区：${name}`, 'ok');
+  setStatus(`已新建角色：${name}`, 'ok');
   addLog('info', '已新建角色参考区', { character });
 }
 
@@ -2114,7 +2290,7 @@ async function handleReferenceFiles(characterId, files, styleText) {
   const selected = Array.from(files || []);
   if (!selected.length) return;
   const style = normalizeReferenceStyle(styleText);
-  setStatus(`正在导入 ${character.name} 的 ${selected.length} 张参考图...`, 'running');
+  setStatus(`正在添加 ${character.name} 的 ${selected.length} 张参考图…`, 'running');
   let imported = 0;
   for (const file of selected) {
     try {
@@ -2138,7 +2314,7 @@ async function handleReferenceFiles(characterId, files, styleText) {
     }
   }
   await refreshReferenceImages();
-  setStatus(`已为 ${character.name} 导入 ${imported}/${selected.length} 张参考图`, imported ? 'ok' : 'error');
+  setStatus(`已为 ${character.name} 添加 ${imported}/${selected.length} 张参考图`, imported ? 'ok' : 'error');
   addLog('info', '角色参考图导入完成', { character: character.name, imported, total: selected.length });
 }
 
@@ -2149,12 +2325,11 @@ async function writeStyleReferenceRecords({ write = [], remove = [] }) {
   });
   for (const record of write) state.referenceImages.set(record.id, record);
   for (const id of remove) state.referenceImages.delete(id);
-  renderReferenceLibrary();
   refreshFixedStyleControls();
 }
 
 async function saveStyleReference(existing, { name, description, files }) {
-  if (!name) throw new Error('请填写风格名称');
+  if (!name) throw new Error('请填写画风名称');
   const images = [];
   for (const file of files) {
     try {
@@ -2171,9 +2346,9 @@ async function saveStyleReference(existing, { name, description, files }) {
     }
   }
   const current = existing ? state.referenceImages.get(existing.id) : null;
-  if (existing && !current) throw new Error('风格预设已删除');
+  if (existing && !current) throw new Error('画风已删除');
   const imageIds = [...(current?.imageIds ?? []), ...images.map(image => image.id)];
-  if (!description && !imageIds.length) throw new Error('请填写风格描述或选择风格图片');
+  if (!description && !imageIds.length) throw new Error('请填写画风描述或选择画风图片');
   const group = {
     id: current?.id ?? newId('style'),
     kind: 'style-preset',
@@ -2183,7 +2358,7 @@ async function saveStyleReference(existing, { name, description, files }) {
     createdAt: current?.createdAt ?? Date.now(),
   };
   await writeStyleReferenceRecords({ write: [group, ...images] });
-  setStatus(images.length ? `风格预设已保存，添加了 ${images.length} 张图片` : '风格预设已保存', 'ok');
+  setStatus(images.length ? `画风已保存，添加了 ${images.length} 张图片` : '画风已保存', 'ok');
 }
 
 async function deleteStyleReference(groupId, imageId = null) {
@@ -2191,29 +2366,13 @@ async function deleteStyleReference(groupId, imageId = null) {
   if (!group) return;
   if (imageId === null) {
     await writeStyleReferenceRecords({ remove: [groupId, ...group.imageIds] });
-    setStatus('风格预设已删除', 'ok');
+    setStatus('画风已删除', 'ok');
   } else if (group.imageIds.includes(imageId)) {
     const imageIds = group.imageIds.filter(id => id !== imageId);
-    if (!group.description && !imageIds.length) throw new Error('请先填写风格描述，或删除整个预设');
+    if (!group.description && !imageIds.length) throw new Error('请先填写画风描述，或删除整个画风');
     await writeStyleReferenceRecords({ write: [{ ...group, imageIds }], remove: [imageId] });
-    setStatus('风格图片已删除', 'ok');
+    setStatus('画风图片已删除', 'ok');
   }
-}
-
-async function updateReferenceImageStyle(imageId, styleText) {
-  const style = normalizeReferenceStyle(styleText);
-  const record = await referenceDbRequest('readwrite', store => {
-    const request = store.get(imageId);
-    request.onsuccess = () => {
-      if (request.result) store.put({ ...request.result, style });
-    };
-    return request;
-  });
-  if (!record) throw new Error('参考图已删除');
-  if (state.referenceImages.has(imageId)) state.referenceImages.set(imageId, { ...record, style });
-  renderReferenceLibrary();
-  state.promptCompositionControls?.inputChanged();
-  setStatus('角色预设已保存', 'ok');
 }
 
 async function removeReferenceImage(imageId) {
@@ -2223,6 +2382,7 @@ async function removeReferenceImage(imageId) {
   state.referenceImages.delete(imageId);
   renderReferenceLibrary();
   state.promptCompositionControls?.inputChanged();
+  renderGenerateOverview();
   setStatus('参考图已删除', 'ok');
   addLog('info', '参考图已删除', { imageId, characterId: record.characterId, fileName: record.fileName });
 }
@@ -2234,6 +2394,7 @@ async function removeReferenceCharacter(characterId) {
   if (confirmed === false) return;
   await deleteReferenceImagesForCharacter(characterId);
   state.settings.referenceCharacters = getReferenceCharacters().filter(item => item.id !== characterId);
+  if (state.referenceEditing?.kind === 'character' && state.referenceEditing.id === characterId) state.referenceEditing = null;
   persistReferenceSettings();
   await refreshReferenceImages();
   setStatus(`角色“${character.name}”已删除`, 'ok');
@@ -2285,7 +2446,7 @@ function exportReferenceLibrary(characterId = null) {
     : 'all';
   downloadTextFile(`st-image-hub-reference-${label}.json`, JSON.stringify(payload, null, 2));
   const styles = payload.stylePresets?.length;
-  setStatus(`已导出 ${payload.characters.length} 个角色、${payload.images.length} 张角色图${styles ? `、${styles} 个风格预设` : ''}`, 'ok');
+  setStatus(`已导出 ${payload.characters.length} 个角色、${payload.images.length} 张角色图${styles ? `、${styles} 个画风` : ''}`, 'ok');
   addLog('info', '参考图库已导出', {
     characters: payload.characters.map(item => item.name),
     imageCount: payload.images.length,
@@ -2379,7 +2540,7 @@ async function importReferenceLibrary(file) {
   state.settings.referenceCharacters = [...currentCharacters, ...importedCharacters];
   persistReferenceSettings();
   await refreshReferenceImages();
-  setStatus(`已导入 ${importedCharacters.length} 个角色、${imageCount} 张角色图${styleCount ? `、${styleCount} 个风格预设` : ''}`, 'ok');
+  setStatus(`已导入 ${importedCharacters.length} 个角色、${imageCount} 张角色图${styleCount ? `、${styleCount} 个画风` : ''}`, 'ok');
   addLog('info', '参考图库导入完成', {
     characters: importedCharacters.map(item => item.name),
     imageCount,
@@ -2446,8 +2607,8 @@ function makePromptEntryCard(entry, index, total) {
     name.type = 'text';
     name.className = 'oair-prompt-name';
     name.value = entry.name;
-    name.placeholder = 'Prompt 名称';
-    name.setAttribute('aria-label', 'Prompt 名称');
+    name.placeholder = '提示词名称';
+    name.setAttribute('aria-label', '提示词名称');
     name.addEventListener('input', () => {
       entry.name = name.value;
       savePromptProfiles();
@@ -2502,7 +2663,7 @@ function makePromptEntryCard(entry, index, total) {
   content.className = 'oair-prompt-content';
   content.value = entry.content;
   content.placeholder = '支持酒馆宏（{{char}}、{{getvar::名字}} 等），也可以用 {{image2_context}} 插入角色卡、世界书和聊天记录、用 {{image2_reply}} 插入本次回复。';
-  content.setAttribute('aria-label', 'Prompt 内容');
+  content.setAttribute('aria-label', '提示词内容');
   content.addEventListener('input', () => {
     entry.content = content.value;
     preview.textContent = promptEntryPreview(entry);
@@ -2670,7 +2831,7 @@ function addPromptEntry() {
   const entry = {
     id: newId('prompt'),
     kind: 'text',
-    name: `Prompt ${profile.prompts.length + 1}`,
+    name: `提示词 ${profile.prompts.length + 1}`,
     role: 'user',
     enabled: true,
     content: '',
@@ -2829,7 +2990,7 @@ function renderProfilePreview(container, { profile, floor, rendered, skipped }) 
   const title = makeEl('span');
   title.textContent = `预设预览 · ${profile.name}`;
   const badge = makeEl('span');
-  badge.className = 'oair-badge';
+  badge.className = 'oair-pill';
   badge.textContent = `${rendered.length} 条消息`;
   const hide = makeEl('button');
   hide.type = 'button';
@@ -2850,7 +3011,7 @@ function renderProfilePreview(container, { profile, floor, rendered, skipped }) 
 
   const meta = makeEl('div');
   meta.className = 'oair-help';
-  meta.textContent = `${previewFloorLabel(floor)}；宏已按当前聊天替换，{{random}} 这类宏每次取值可能不同。预览只组装消息，不调用 AI，也不改动聊天。`;
+  meta.textContent = `${previewFloorLabel(floor)}；宏已按当前聊天替换，{{random}} 这类宏每次取值可能不同。预览只组装消息，不调用模型，也不改动聊天。`;
   container.append(meta);
 
   if (!rendered.length) {
@@ -2932,159 +3093,703 @@ function makeReferenceButton(text, className = 'secondary') {
   return button;
 }
 
-function renderReferenceThumbnail(name, record) {
-  const item = makeEl('div');
-  item.className = 'oair-reference-image';
+function makeLinkButton(text, className = 'oair-link') {
+  const button = makeEl('button');
+  button.type = 'button';
+  button.className = className;
+  button.textContent = text;
+  return button;
+}
+
+function createReferenceImageTile(record, { alt, prompt, onDelete }) {
+  const tile = makeEl('div');
+  tile.className = 'oair-image-tile';
+  const open = makeEl('button');
+  open.type = 'button';
+  open.className = 'oair-image-tile-open';
+  open.setAttribute('aria-label', `${alt}，点击查看大图`);
   const image = makeEl('img');
-  image.alt = `${name}的参考图`;
+  image.alt = alt;
   image.loading = 'lazy';
   image.decoding = 'async';
   if (record.thumbnailDataUrl) image.src = record.thumbnailDataUrl;
   else referenceThumbnails.observe(image, () => getReferenceThumbnail(record));
-  bindImageActions(image, record.dataUrl, `${name} 参考图`);
-  const meta = makeEl('div');
-  meta.className = 'oair-reference-image-meta';
-  meta.textContent = `${record.fileName || '参考图'}\n${record.width || '?'}x${record.height || '?'} · ${Math.max(1, Math.round((record.size || 0) / 1024))} KB`;
-  item.append(image, meta);
-  return item;
+  open.append(image);
+  open.addEventListener('click', () => openImageLightbox(record.dataUrl, prompt, null, { opener: open }));
+
+  const caption = makeEl('span');
+  caption.className = 'oair-image-tile-caption';
+  caption.textContent = record.fileName || '参考图';
+  caption.title = `${record.fileName || '参考图'}\n${record.width || '?'}×${record.height || '?'} · ${Math.max(1, Math.round((record.size || 0) / 1024))} KB`;
+  tile.append(open, caption);
+
+  if (onDelete) {
+    const more = makeEl('details');
+    more.className = 'oair-image-more';
+    const summary = makeEl('summary');
+    summary.textContent = '更多';
+    summary.setAttribute('aria-label', `${alt}的图片操作`);
+    const remove = makeReferenceButton('删除图片', 'secondary danger-text');
+    remove.addEventListener('click', () => onDelete(record));
+    more.append(summary, remove);
+    tile.append(more);
+  }
+  return tile;
 }
 
-function renderReferenceImage(character, record) {
-  const item = renderReferenceThumbnail(character.name, record);
-  const form = makeEl('form');
-  form.className = 'oair-reference-image-style';
-  const field = makeEl('label');
-  field.className = 'oair-field oair-reference-style-field';
-  field.textContent = '角色预设';
+function createAddImageTile(onFiles, { label = '添加图片', accept = 'image/*' } = {}) {
+  const wrap = makeEl('div');
+  wrap.className = 'oair-image-tile oair-image-tile--add';
+  const button = makeEl('button');
+  button.type = 'button';
+  button.className = 'oair-image-tile-add';
+  button.textContent = `＋ ${label}`;
   const input = makeEl('input');
-  input.type = 'text';
-  input.value = normalizeReferenceStyle(record.style);
-  input.placeholder = '留空为默认';
-  field.appendChild(input);
+  input.type = 'file';
+  input.accept = accept;
+  input.multiple = true;
+  input.hidden = true;
+  button.addEventListener('click', () => input.click());
+  input.addEventListener('change', () => {
+    const files = Array.from(input.files || []);
+    if (files.length) onFiles(files);
+    input.value = '';
+  });
+  wrap.append(button, input);
+  return wrap;
+}
+
+function knownReferenceStyles() {
+  const styles = new Set();
+  for (const record of state.referenceImages.values()) {
+    const style = normalizeReferenceStyle(record.style);
+    if (style) styles.add(style);
+  }
+  return [...styles].sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
+}
+
+function buildCharacterStyleSelect(character, styles) {
+  const select = makeEl('select');
+  const values = [null, ...new Set(['', ...styles])];
+  if (character.referenceStyle !== null && !values.includes(character.referenceStyle)) values.push(character.referenceStyle);
+  select.replaceChildren(...values.map(style => {
+    const option = makeEl('option');
+    option.value = style === null ? '__follow__' : style;
+    if (style === null) option.textContent = '跟随全局';
+    else option.textContent = style === '' ? '固定使用默认（留空）' : style;
+    return option;
+  }));
+  select.value = character.referenceStyle === null ? '__follow__' : character.referenceStyle;
+  return select;
+}
+
+function renderReferenceCharacterCard(character) {
+  const images = referenceImagesForCharacter(character.id);
+  const groups = new Map();
+  for (const image of images) {
+    const style = normalizeReferenceStyle(image.style);
+    if (!groups.has(style)) groups.set(style, []);
+    groups.get(style).push(image);
+  }
+  const editing = state.referenceEditing?.kind === 'character' && state.referenceEditing.id === character.id;
+  const perCharacter = Math.max(1, Number(state.settings.referenceImagesPerCharacter) || 1);
+  const availableStyles = knownReferenceStyles();
+
+  const card = makeEl('section');
+  card.className = 'oair-card oair-ref-card';
+  card.dataset.characterId = character.id;
+  card.classList.toggle('is-disabled', !character.enabled);
+
+  const head = makeEl('div');
+  head.className = 'oair-card-head';
+  const enabledLabel = makeEl('label');
+  enabledLabel.className = 'oair-check oair-ref-enable';
+  const enabled = makeEl('input');
+  enabled.type = 'checkbox';
+  enabled.checked = character.enabled;
+  enabled.setAttribute('aria-label', `启用角色 ${character.name}`);
+  enabled.addEventListener('change', () => {
+    updateReferenceCharacter(character.id, { enabled: enabled.checked });
+    card.classList.toggle('is-disabled', !enabled.checked);
+  });
+  enabledLabel.append(enabled, makeEl('span', '', '启用'));
+
+  const title = makeEl('div');
+  title.className = 'oair-card-title';
+  const name = makeEl('strong');
+  name.textContent = character.name;
+  const count = makeEl('span');
+  count.className = 'oair-pill';
+  count.textContent = `${images.length} 张`;
+  title.append(name, count);
+
   const actions = makeEl('div');
-  actions.className = 'oair-btn-row';
-  const save = makeReferenceButton('保存预设');
-  save.type = 'submit';
-  const remove = makeReferenceButton('删除图片', 'danger');
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (save.disabled) return;
-    save.disabled = true;
-    input.disabled = true;
-    remove.disabled = true;
+  actions.className = 'oair-card-actions';
+  const edit = makeReferenceButton(editing ? '取消编辑' : '编辑');
+  edit.addEventListener('click', () => {
+    state.referenceEditing = editing ? null : { kind: 'character', id: character.id };
+    renderReferenceLibrary();
+  });
+  const more = makeEl('details');
+  more.className = 'oair-more';
+  const moreSummary = makeEl('summary');
+  moreSummary.className = 'oair-btn secondary';
+  moreSummary.textContent = '更多';
+  const moreMenu = makeEl('div');
+  moreMenu.className = 'oair-more-menu';
+  const exportButton = makeReferenceButton('导出角色', 'secondary');
+  exportButton.addEventListener('click', () => exportReferenceLibrary(character.id));
+  const deleteButton = makeReferenceButton('删除角色', 'secondary danger-text');
+  deleteButton.addEventListener('click', () => removeReferenceCharacter(character.id).catch(error => {
+    setStatus(`删除角色失败：${error.message}`, 'error');
+  }));
+  moreMenu.append(exportButton, deleteButton);
+  more.append(moreSummary, moreMenu);
+  actions.append(edit, more);
+  head.append(enabledLabel, title, actions);
+
+  const body = makeEl('div');
+  body.className = 'oair-card-body';
+
+  if (editing) {
+    const form = makeEl('form');
+    form.className = 'oair-ref-edit';
+    const grid = makeEl('div');
+    grid.className = 'oair-grid-2';
+    const nameField = makeEl('label');
+    nameField.className = 'oair-field';
+    nameField.append(makeEl('span', '', '角色名'));
+    const nameInput = makeEl('input');
+    nameInput.value = character.name;
+    nameInput.required = true;
+    nameField.append(nameInput);
+    const aliasField = makeEl('label');
+    aliasField.className = 'oair-field';
+    aliasField.append(makeEl('span', '', '别名（用逗号分隔）'));
+    const aliasInput = makeEl('input');
+    aliasInput.value = character.aliases.join(', ');
+    aliasField.append(aliasInput);
+    grid.append(nameField, aliasField);
+
+    const notesField = makeEl('label');
+    notesField.className = 'oair-field';
+    notesField.append(makeEl('span', '', '备注'));
+    const notesInput = makeEl('textarea');
+    notesInput.rows = 2;
+    notesInput.value = character.notes;
+    notesInput.placeholder = '可记录外观识别点、服装版本或参考图用途。';
+    notesField.append(notesInput);
+
+    const editActions = makeEl('div');
+    editActions.className = 'oair-toolbar';
+    const save = makeReferenceButton('保存角色', 'secondary');
+    save.type = 'submit';
+    const cancel = makeLinkButton('取消');
+    cancel.addEventListener('click', () => {
+      state.referenceEditing = null;
+      renderReferenceLibrary();
+    });
+    editActions.append(save, cancel);
+    form.append(grid, notesField, editActions);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const value = nameInput.value.trim();
+      if (!value) {
+        setStatus('角色名不能为空', 'error');
+        nameInput.focus();
+        return;
+      }
+      updateReferenceCharacter(character.id, {
+        name: value,
+        aliases: aliasInput.value,
+        notes: notesInput.value,
+      });
+      state.referenceEditing = null;
+      renderReferenceLibrary();
+      setStatus(`角色「${value}」已保存`, 'ok');
+    });
+    body.append(form);
+  } else {
+    const summary = makeEl('div');
+    summary.className = 'oair-ref-summary';
+    const aliasText = character.aliases.length ? `别名：${character.aliases.join('、')}` : '未设置别名';
+    summary.textContent = `${aliasText}${character.notes ? ` · ${character.notes}` : ''}`;
+    body.append(summary);
+  }
+
+  const styleRow = makeEl('div');
+  styleRow.className = 'oair-ref-style-row';
+  const styleField = makeEl('label');
+  styleField.className = 'oair-field oair-inline-field';
+  styleField.append(makeEl('span', '', '造型'));
+  const styleSelect = buildCharacterStyleSelect(character, availableStyles);
+  styleSelect.addEventListener('change', () => {
+    const styleValue = styleSelect.value === '__follow__' ? null : styleSelect.value;
+    updateReferenceCharacter(character.id, { referenceStyle: styleValue });
+    setStatus(`角色「${character.name}」的造型已保存`, 'ok');
+  });
+  styleField.append(styleSelect);
+  styleRow.append(styleField);
+  body.append(styleRow);
+
+  const uploadRow = makeEl('div');
+  uploadRow.className = 'oair-ref-upload';
+  const uploadField = makeEl('label');
+  uploadField.className = 'oair-field oair-inline-field';
+  uploadField.append(makeEl('span', '', '上传到造型'));
+  const uploadSelect = makeEl('select');
+  const uploadValues = ['', ...availableStyles];
+  if (character.referenceStyle && !uploadValues.includes(character.referenceStyle)) uploadValues.push(character.referenceStyle);
+  const customOption = makeEl('option');
+  customOption.value = '__custom__';
+  customOption.textContent = '自定义造型…';
+  uploadSelect.replaceChildren(
+    ...uploadValues.map(style => {
+      const option = makeEl('option');
+      option.value = style;
+      option.textContent = referenceStyleLabel(style);
+      return option;
+    }),
+    customOption,
+  );
+  uploadSelect.value = character.referenceStyle ?? '';
+  const customInput = makeEl('input');
+  customInput.type = 'text';
+  customInput.placeholder = '输入新造型名';
+  customInput.hidden = true;
+  uploadField.append(uploadSelect, customInput);
+  uploadSelect.addEventListener('change', () => {
+    customInput.hidden = uploadSelect.value !== '__custom__';
+    if (!customInput.hidden) customInput.focus();
+  });
+  const targetStyle = () => uploadSelect.value === '__custom__' ? customInput.value.trim() : uploadSelect.value;
+  const upload = makeReferenceButton('添加图片', 'secondary');
+  upload.addEventListener('click', () => {
+    const input = makeEl('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.multiple = true;
+    input.hidden = true;
+    input.addEventListener('change', () => {
+      const files = Array.from(input.files || []);
+      input.remove();
+      if (!files.length) return;
+      handleReferenceFiles(character.id, files, targetStyle()).catch(error => {
+        setStatus(`参考图导入失败：${error.message}`, 'error');
+        addLog('error', '参考图导入失败', { character: character.name, error: error.message });
+      });
+    });
+    (state.uiDocument || document).body.append(input);
+    input.click();
+  });
+  uploadRow.append(uploadField, upload);
+  body.append(uploadRow);
+
+  const groupsHost = makeEl('div');
+  groupsHost.className = 'oair-ref-groups';
+  const groupEntries = groups.size ? [...groups.entries()] : [['', []]];
+  for (const [style, groupImages] of groupEntries) {
+    const group = makeEl('div');
+    group.className = 'oair-ref-group';
+    const groupHead = makeEl('div');
+    groupHead.className = 'oair-ref-group-head';
+    const groupTitle = makeEl('strong');
+    groupTitle.textContent = referenceStyleLabel(style);
+    const capacity = makeEl('span');
+    capacity.className = 'oair-help';
+    capacity.textContent = `共 ${groupImages.length} 张 · 发送 ${Math.min(groupImages.length, perCharacter)}/${perCharacter}`;
+    groupHead.append(groupTitle, capacity);
+    const grid = makeEl('div');
+    grid.className = 'oair-image-grid';
+    for (const record of groupImages) {
+      grid.append(createReferenceImageTile(record, {
+        alt: `${character.name}的参考图`,
+        prompt: `${character.name} 参考图`,
+        onDelete: async () => {
+          if (!(state.uiWindow || W).confirm(`删除「${record.fileName || '这张参考图'}」？`)) return;
+          try {
+            await removeReferenceImage(record.id);
+          } catch (error) {
+            setStatus(`删除参考图失败：${error.message}`, 'error');
+          }
+        },
+      }));
+    }
+    grid.append(createAddImageTile(files => {
+      handleReferenceFiles(character.id, files, style).catch(error => {
+        setStatus(`参考图导入失败：${error.message}`, 'error');
+        addLog('error', '参考图导入失败', { character: character.name, error: error.message });
+      });
+    }));
+    group.append(groupHead, grid);
+    groupsHost.append(group);
+  }
+  body.append(groupsHost);
+  card.append(head, body);
+  return card;
+}
+
+function renderReferenceCharacters() {
+  const list = q('#oair_reference_character_list');
+  const count = q('#oair_reference_character_count');
+  const characters = getReferenceCharacters();
+  if (count) count.textContent = String(characters.length);
+  if (!list) return;
+  list.replaceChildren();
+  if (!characters.length) {
+    const empty = makeEl('div');
+    empty.className = 'oair-empty';
+    empty.textContent = '还没有角色参考图。点右上角「新建角色」，填写角色名和别名后添加图片。';
+    list.append(empty);
+    return;
+  }
+  for (const character of characters) list.append(renderReferenceCharacterCard(character));
+}
+
+function renderStyleReferenceCard(group) {
+  const images = imagesForStyleReference(group);
+  const editing = state.referenceEditing?.kind === 'style' && state.referenceEditing.id === group.id;
+  const context = SillyTavern.getContext();
+  const selected = selectedStylePreset(context);
+  const used = selected?.id === group.id;
+
+  const card = makeEl('section');
+  card.className = 'oair-card oair-ref-card';
+  card.dataset.styleId = group.id;
+
+  const head = makeEl('div');
+  head.className = 'oair-card-head';
+  const title = makeEl('div');
+  title.className = 'oair-card-title';
+  const name = makeEl('strong');
+  name.textContent = group.name;
+  const count = makeEl('span');
+  count.className = 'oair-pill';
+  count.textContent = `${images.length} 张`;
+  title.append(name, count);
+
+  const actions = makeEl('div');
+  actions.className = 'oair-card-actions';
+  const use = makeReferenceButton(used ? '取消用于当前聊天' : '用于当前聊天', 'secondary');
+  use.disabled = !context.chatId;
+  use.title = context.chatId ? '把画风设为当前聊天使用' : '请先打开一个聊天';
+  use.addEventListener('click', () => toggleStylePresetForChat(group.id));
+  const edit = makeReferenceButton(editing ? '取消编辑' : '编辑');
+  edit.addEventListener('click', () => {
+    state.referenceEditing = editing ? null : { kind: 'style', id: group.id };
+    renderReferenceLibrary();
+  });
+  const more = makeEl('details');
+  more.className = 'oair-more';
+  const moreSummary = makeEl('summary');
+  moreSummary.className = 'oair-btn secondary';
+  moreSummary.textContent = '更多';
+  const moreMenu = makeEl('div');
+  moreMenu.className = 'oair-more-menu';
+  const deleteButton = makeReferenceButton('删除画风', 'secondary danger-text');
+  deleteButton.addEventListener('click', async () => {
+    if (!(state.uiWindow || W).confirm(`删除画风「${group.name}」及其图片？`)) return;
     try {
-      await updateReferenceImageStyle(record.id, input.value);
+      await deleteStyleReference(group.id);
+      if (state.referenceEditing?.id === group.id) state.referenceEditing = null;
+      renderReferenceLibrary();
     } catch (error) {
-      setStatus(`保存角色预设失败：${error.message}`, 'error');
-    } finally {
-      save.disabled = false;
-      input.disabled = false;
-      remove.disabled = false;
+      setStatus(`删除画风失败：${error.message}`, 'error');
     }
   });
-  remove.addEventListener('click', () => removeReferenceImage(record.id).catch(error => {
-    setStatus(`删除图片失败：${error.message}`, 'error');
+  moreMenu.append(deleteButton);
+  more.append(moreSummary, moreMenu);
+  actions.append(use, edit, more);
+  head.append(title, actions);
+
+  const body = makeEl('div');
+  body.className = 'oair-card-body';
+  if (editing) {
+    const form = makeEl('form');
+    form.className = 'oair-ref-edit';
+    const grid = makeEl('div');
+    grid.className = 'oair-grid-2';
+    const nameField = makeEl('label');
+    nameField.className = 'oair-field';
+    nameField.append(makeEl('span', '', '画风名称'));
+    const nameInput = makeEl('input');
+    nameInput.value = group.name;
+    nameInput.required = true;
+    nameField.append(nameInput);
+    const descField = makeEl('label');
+    descField.className = 'oair-field';
+    descField.append(makeEl('span', '', '画风描述（可选）'));
+    const descInput = makeEl('textarea');
+    descInput.rows = 3;
+    descInput.value = group.description || '';
+    descInput.placeholder = '例如：有限色板、清晰像素边缘、少量抖动纹理。';
+    descField.append(descInput);
+    grid.append(nameField, descField);
+    const editActions = makeEl('div');
+    editActions.className = 'oair-toolbar';
+    const save = makeReferenceButton('保存画风', 'secondary');
+    save.type = 'submit';
+    const cancel = makeLinkButton('取消');
+    cancel.addEventListener('click', () => {
+      state.referenceEditing = null;
+      renderReferenceLibrary();
+    });
+    editActions.append(save, cancel);
+    form.append(grid, editActions);
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!nameInput.value.trim()) {
+        setStatus('画风名称不能为空', 'error');
+        nameInput.focus();
+        return;
+      }
+      try {
+        await saveStyleReference(group, {
+          name: nameInput.value.trim(),
+          description: descInput.value.trim(),
+          files: [],
+        });
+        state.referenceEditing = null;
+        renderReferenceLibrary();
+      } catch (error) {
+        setStatus(`保存画风失败：${error.message}`, 'error');
+      }
+    });
+    body.append(form);
+  } else {
+    const summary = makeEl('div');
+    summary.className = 'oair-ref-summary';
+    summary.textContent = group.description || '未填写画风描述，可添加样图或补充描述。';
+    body.append(summary);
+  }
+
+  const grid = makeEl('div');
+  grid.className = 'oair-image-grid';
+  for (const record of images) {
+    grid.append(createReferenceImageTile(record, {
+      alt: `${group.name}的画风参考图`,
+      prompt: `${group.name} 画风参考图`,
+      onDelete: async () => {
+        if (!(state.uiWindow || W).confirm(`删除「${record.fileName || '这张画风参考图'}」？`)) return;
+        try {
+          await deleteStyleReference(group.id, record.id);
+          renderReferenceLibrary();
+        } catch (error) {
+          setStatus(`删除画风图片失败：${error.message}`, 'error');
+        }
+      },
+    }));
+  }
+  grid.append(createAddImageTile(files => {
+    saveStyleReference(group, {
+      name: group.name,
+      description: group.description || '',
+      files,
+    }).then(() => renderReferenceLibrary()).catch(error => {
+      setStatus(`添加画风图片失败：${error.message}`, 'error');
+    });
   }));
-  actions.append(save, remove);
-  form.append(field, actions);
-  item.append(form);
-  return item;
+  body.append(grid);
+  card.append(head, body);
+  return card;
 }
 
-function renderStyleReferenceEditor(existing = null) {
-  const form = q('#oair_style_reference_editor').content.firstElementChild.cloneNode(true);
-  const fields = form.querySelector('fieldset');
-  const name = form.elements.namedItem('name');
-  const description = form.elements.namedItem('description');
-  const image = form.elements.namedItem('image');
-  const pickImage = form.querySelector('[data-style-reference-pick]');
-  const selection = form.querySelector('[data-style-reference-selection]');
-  const remove = form.querySelector('[data-style-reference-remove]');
-  const pastedImages = [];
-  const selectedFiles = () => [...Array.from(image.files), ...pastedImages];
+function renderStyleReferences() {
+  const list = q('#oair_style_reference_list');
+  const groups = getStyleReferenceGroups();
+  const count = q('#oair_reference_style_count');
+  if (count) count.textContent = String(groups.length);
+  if (!list) return;
+  list.replaceChildren();
+  if (!groups.length) {
+    const empty = makeEl('div');
+    empty.className = 'oair-empty';
+    empty.textContent = '还没有画风参考。点右上角「新建画风」，填写名称、描述或添加样图。';
+    list.append(empty);
+    return;
+  }
+  for (const group of groups) list.append(renderStyleReferenceCard(group));
+}
+
+function renderStyleReferenceDraft() {
+  const head = makeEl('div');
+  head.className = 'oair-card-head';
+  const title = makeEl('div');
+  title.className = 'oair-card-title';
+  const strong = makeEl('strong');
+  strong.textContent = '新建画风';
+  title.append(strong);
+  const actions = makeEl('div');
+  actions.className = 'oair-card-actions';
+  const cancelTop = makeLinkButton('取消');
+  cancelTop.addEventListener('click', () => {
+    state.referenceDraft = null;
+    renderReferenceLibrary();
+  });
+  actions.append(cancelTop);
+  head.append(title, actions);
+
+  const form = makeEl('form');
+  form.className = 'oair-card-body';
+  const grid = makeEl('div');
+  grid.className = 'oair-grid-2';
+  const nameField = makeEl('label');
+  nameField.className = 'oair-field';
+  nameField.append(makeEl('span', '', '画风名称'));
+  const nameInput = makeEl('input');
+  nameInput.id = 'oair_style_draft_name';
+  nameInput.placeholder = '例如：像素画风';
+  nameInput.required = true;
+  nameField.append(nameInput);
+  const descField = makeEl('label');
+  descField.className = 'oair-field';
+  descField.append(makeEl('span', '', '画风描述（可选）'));
+  const descInput = makeEl('textarea');
+  descInput.rows = 3;
+  descInput.placeholder = '例如：有限色板、清晰像素边缘、少量抖动纹理。';
+  descField.append(descInput);
+  grid.append(nameField, descField);
+
+  const picker = makeEl('div');
+  picker.className = 'oair-toolbar oair-style-reference-picker';
+  const pick = makeReferenceButton('选择画风图片', 'secondary');
+  const selection = makeEl('span');
+  selection.className = 'oair-help';
+  selection.setAttribute('role', 'status');
+  selection.tabIndex = 0;
+  selection.textContent = '可粘贴剪贴板中的图片';
+  const fileInput = makeEl('input');
+  fileInput.type = 'file';
+  fileInput.accept = 'image/*';
+  fileInput.multiple = true;
+  fileInput.hidden = true;
+  const pasted = [];
+  const selectedFiles = () => [...Array.from(fileInput.files || []), ...pasted];
   const showSelection = () => {
     const files = selectedFiles();
     selection.textContent = files.length > 1
       ? `已选择 ${files.length} 张图片`
-      : files[0]?.name ?? '可粘贴剪贴板中的图片';
+      : files[0]?.name || '可粘贴剪贴板中的图片';
   };
-  pickImage.addEventListener('click', () => image.click());
-  image.addEventListener('change', showSelection);
+  pick.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', showSelection);
   form.addEventListener('paste', event => {
-    if (fields.disabled) return;
-    const files = Array.from(event.clipboardData?.files ?? []).filter(file => file.type.startsWith('image/'));
+    const files = Array.from(event.clipboardData?.files || []).filter(file => file.type.startsWith('image/'));
     if (!files.length) return;
     event.preventDefault();
-    pastedImages.push(...files);
+    pasted.push(...files);
     showSelection();
   });
-  if (existing) {
-    name.value = existing.name;
-    description.value = existing.description;
-    pickImage.textContent = '追加风格图片';
-    remove.hidden = false;
-    remove.addEventListener('click', async () => {
-      if (!(state.uiWindow || W).confirm(`删除风格预设“${existing.name}”及其图片？`)) return;
-      fields.disabled = true;
-      try {
-        await deleteStyleReference(existing.id);
-      } catch (error) {
-        setStatus(`删除风格预设失败：${error.message}`, 'error');
-      } finally {
-        fields.disabled = false;
-      }
-    });
-    const images = imagesForStyleReference(existing);
-    if (images.length) {
-      const grid = makeEl('div');
-      grid.className = 'oair-reference-image-grid';
-      for (const record of images) {
-        const card = renderReferenceThumbnail(existing.name, record);
-        const removeImage = makeReferenceButton('删除图片', 'danger');
-        removeImage.setAttribute('aria-label', `删除图片 ${record.fileName}`);
-        removeImage.addEventListener('click', async () => {
-          fields.disabled = true;
-          try {
-            await deleteStyleReference(existing.id, record.id);
-          } catch (error) {
-            setStatus(`删除风格图片失败：${error.message}`, 'error');
-          } finally {
-            fields.disabled = false;
-          }
-        });
-        card.append(removeImage);
-        grid.append(card);
-      }
-      fields.append(grid);
-    }
-  }
+  picker.append(pick, selection, fileInput);
+
+  const formActions = makeEl('div');
+  formActions.className = 'oair-toolbar';
+  const submit = makeReferenceButton('新建画风', '');
+  submit.type = 'submit';
+  formActions.append(submit);
+
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (fields.disabled) return;
-    const files = selectedFiles();
-    fields.disabled = true;
+    if (!nameInput.value.trim()) {
+      setStatus('请填写画风名称', 'error');
+      nameInput.focus();
+      return;
+    }
+    if (submit.disabled) return;
+    submit.disabled = true;
     try {
-      await saveStyleReference(existing, {
-        name: name.value.trim(),
-        description: description.value.trim(),
-        files,
+      await saveStyleReference(null, {
+        name: nameInput.value.trim(),
+        description: descInput.value.trim(),
+        files: selectedFiles(),
       });
-      if (!existing) {
-        const details = q('#oair_style_reference_create');
-        details.open = false;
-        details.querySelector('summary').focus();
-      }
+      state.referenceDraft = null;
+      renderReferenceLibrary();
     } catch (error) {
-      setStatus(`保存风格预设失败：${error.message}`, 'error');
+      setStatus(`新建画风失败：${error.message}`, 'error');
     } finally {
-      fields.disabled = false;
+      submit.disabled = false;
     }
   });
-  return form;
+
+  form.append(grid, picker, formActions);
+  return [head, form];
+}
+
+function syncReferenceTabs() {
+  const characters = getReferenceCharacters().length;
+  const styles = getStyleReferenceGroups().length;
+  const characterCount = q('#oair_reference_character_count');
+  const styleCount = q('#oair_reference_style_count');
+  if (characterCount) characterCount.textContent = String(characters);
+  if (styleCount) styleCount.textContent = String(styles);
+  qa('[data-reference-tab]').forEach(button => {
+    const active = button.dataset.referenceTab === state.referenceTab;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  });
+  qa('[data-reference-pane]').forEach(pane => {
+    pane.hidden = pane.dataset.referencePane !== state.referenceTab;
+  });
+  const create = q('#oair_reference_new');
+  if (create) {
+    create.textContent = state.referenceTab === 'characters' ? '新建角色' : '新建画风';
+    create.hidden = Boolean(state.referenceDraft);
+  }
+}
+
+function renderReferenceDraft() {
+  const host = q('#oair_reference_draft');
+  const characterDraft = q('#oair_reference_character_draft');
+  const styleDraft = q('#oair_reference_style_draft');
+  if (!host) return;
+  const kind = state.referenceDraft;
+  host.hidden = !kind;
+  if (!kind) {
+    if (characterDraft) characterDraft.hidden = true;
+    if (styleDraft) {
+      styleDraft.hidden = true;
+      styleDraft.replaceChildren();
+    }
+    return;
+  }
+  if (characterDraft) characterDraft.hidden = kind !== 'character';
+  if (styleDraft) {
+    styleDraft.hidden = kind !== 'style';
+    styleDraft.replaceChildren(...(kind === 'style' ? renderStyleReferenceDraft() : []));
+  }
+}
+
+function clearCharacterDraftInputs() {
+  const name = q('#oair_reference_new_name');
+  const aliases = q('#oair_reference_new_aliases');
+  if (name) name.value = '';
+  if (aliases) aliases.value = '';
+}
+
+function switchReferenceTab(tabName) {
+  if (!['characters', 'styles'].includes(tabName)) return;
+  state.referenceTab = tabName;
+  state.referenceDraft = null;
+  state.referenceEditing = null;
+  clearCharacterDraftInputs();
+  renderReferenceLibrary();
+}
+
+function openReferenceDraft(kind) {
+  if (!['character', 'style'].includes(kind)) return;
+  const closing = state.referenceDraft === kind;
+  state.referenceDraft = closing ? null : kind;
+  state.referenceEditing = null;
+  if (closing && kind === 'character') clearCharacterDraftInputs();
+  renderReferenceLibrary();
+  if (state.referenceDraft === 'character') q('#oair_reference_new_name')?.focus();
+  if (state.referenceDraft === 'style') q('#oair_style_draft_name')?.focus();
 }
 
 function refreshFixedStyleControls() {
   const select = q('#oair_fixed_style');
+  if (!select) return;
   const context = SillyTavern.getContext();
   const selected = selectedStylePreset(context);
   const none = makeEl('option');
@@ -3099,7 +3804,10 @@ function refreshFixedStyleControls() {
   select.replaceChildren(none, ...options);
   select.disabled = !context.chatId;
   select.value = selected?.id ?? '';
+  select.setAttribute('aria-label', '当前聊天画风');
   state.promptCompositionControls?.inputChanged();
+  renderGenerateOverview();
+  if (state.activeTab === 'references') renderReferenceLibrary();
 }
 
 function updateFixedStyleSelection(event) {
@@ -3110,162 +3818,32 @@ function updateFixedStyleSelection(event) {
   else delete context.chatMetadata.stImageHubStylePresetId;
   refreshFixedStyleControls();
   context.saveMetadata().catch(error => {
-    setStatus(`保存聊天固定风格失败：${error.message}`, 'error');
+    setStatus(`保存聊天画风失败：${error.message}`, 'error');
+  });
+}
+
+function toggleStylePresetForChat(groupId) {
+  const context = SillyTavern.getContext();
+  if (!context.chatId) {
+    setStatus('请先打开一个聊天', 'error');
+    return;
+  }
+  const current = selectedStylePreset(context);
+  if (current?.id === groupId) delete context.chatMetadata.stImageHubStylePresetId;
+  else context.chatMetadata.stImageHubStylePresetId = groupId;
+  refreshFixedStyleControls();
+  context.saveMetadata().catch(error => {
+    setStatus(`保存聊天画风失败：${error.message}`, 'error');
   });
 }
 
 function renderReferenceLibrary() {
   if (state.activeTab !== 'references') return;
   referenceThumbnails.reset();
+  syncReferenceTabs();
+  renderReferenceDraft();
   renderReferenceCharacters();
-  q('#oair_style_reference_new').replaceChildren(renderStyleReferenceEditor());
-  q('#oair_style_reference_list').replaceChildren(...getStyleReferenceGroups().map(renderStyleReferenceEditor));
-}
-
-function renderReferenceCharacters() {
-  const list = q('#oair_reference_character_list');
-  if (!list || state.activeTab !== 'references') return;
-  list.innerHTML = '';
-  const characters = getReferenceCharacters();
-  const count = q('#oair_reference_character_count');
-  if (count) count.textContent = String(characters.length);
-  if (!characters.length) {
-    const empty = makeEl('div');
-    empty.className = 'oair-reference-empty';
-    empty.textContent = '还没有角色参考区。先填写角色名并新建。';
-    list.appendChild(empty);
-    return;
-  }
-
-  for (const character of characters) {
-    const images = referenceImagesForCharacter(character.id);
-    const groups = new Map();
-    for (const image of images) {
-      const style = normalizeReferenceStyle(image.style);
-      if (!groups.has(style)) groups.set(style, []);
-      groups.get(style).push(image);
-    }
-    const card = makeEl('section');
-    card.className = 'oair-reference-card';
-    card.dataset.characterId = character.id;
-
-    const head = makeEl('div');
-    head.className = 'oair-reference-card-head';
-    const enabled = makeEl('input');
-    enabled.type = 'checkbox';
-    enabled.checked = character.enabled;
-    enabled.title = '启用这个角色的参考图匹配';
-    enabled.addEventListener('change', () => updateReferenceCharacter(character.id, { enabled: enabled.checked }));
-    const title = makeEl('strong');
-    title.textContent = character.name;
-    const badge = makeEl('span');
-    badge.className = 'oair-badge';
-    badge.textContent = `${images.length} 图`;
-    head.append(enabled, title, badge);
-
-    const fields = makeEl('div');
-    fields.className = 'oair-grid-2';
-    const nameField = makeEl('label');
-    nameField.className = 'oair-field';
-    nameField.textContent = '角色名';
-    const nameInput = makeEl('input');
-    nameInput.value = character.name;
-    nameInput.addEventListener('change', () => {
-      const value = nameInput.value.trim();
-      if (value) updateReferenceCharacter(character.id, { name: value });
-      renderReferenceLibrary();
-    });
-    nameField.appendChild(nameInput);
-    const aliasField = makeEl('label');
-    aliasField.className = 'oair-field';
-    aliasField.textContent = '别名（逗号分隔）';
-    const aliasInput = makeEl('input');
-    aliasInput.value = character.aliases.join(', ');
-    aliasInput.addEventListener('change', () => updateReferenceCharacter(character.id, { aliases: aliasInput.value }));
-    aliasField.appendChild(aliasInput);
-    fields.append(nameField, aliasField);
-
-    const notesField = makeEl('label');
-    notesField.className = 'oair-field';
-    notesField.textContent = '角色备注';
-    const notesInput = makeEl('textarea');
-    notesInput.rows = 2;
-    notesInput.value = character.notes;
-    notesInput.placeholder = '可记录外观识别点、服装版本或参考图用途。';
-    notesInput.addEventListener('change', () => updateReferenceCharacter(character.id, { notes: notesInput.value }));
-    notesField.appendChild(notesInput);
-
-    const styleFields = makeEl('div');
-    styleFields.className = 'oair-grid-2';
-    const styleField = makeEl('label');
-    styleField.className = 'oair-field oair-reference-style-field';
-    styleField.textContent = '该角色的参考图预设';
-    const styleSelect = makeEl('select');
-    const styles = [null, ...new Set(['', ...groups.keys()])];
-    if (!styles.includes(character.referenceStyle)) styles.push(character.referenceStyle);
-    for (const style of styles) {
-      const option = makeEl('option');
-      if (style === null) {
-        option.textContent = '跟随全局';
-      } else {
-        const label = style === '' ? '固定使用默认（留空）' : style;
-        option.textContent = groups.has(style) ? label : `${label}（无匹配图）`;
-      }
-      option.selected = style === character.referenceStyle;
-      styleSelect.appendChild(option);
-    }
-    styleSelect.addEventListener('change', () => {
-      updateReferenceCharacter(character.id, { referenceStyle: styles[styleSelect.selectedIndex] });
-    });
-    styleField.appendChild(styleSelect);
-
-    const uploadField = makeEl('label');
-    uploadField.className = 'oair-field oair-reference-style-field';
-    uploadField.textContent = '上传到参考图预设';
-    const uploadStyle = makeEl('input');
-    uploadStyle.type = 'text';
-    uploadStyle.placeholder = '留空为默认';
-    uploadField.appendChild(uploadStyle);
-    styleFields.append(styleField, uploadField);
-
-    const actions = makeEl('div');
-    actions.className = 'oair-btn-row';
-    const upload = makeReferenceButton('上传参考图', '');
-    const fileInput = makeEl('input');
-    fileInput.type = 'file';
-    fileInput.accept = 'image/*';
-    fileInput.multiple = true;
-    fileInput.hidden = true;
-    upload.addEventListener('click', () => fileInput.click());
-    fileInput.addEventListener('change', () => {
-      handleReferenceFiles(character.id, fileInput.files, uploadStyle.value).catch(error => {
-        setStatus(`参考图导入失败：${error.message}`, 'error');
-        addLog('error', '参考图导入失败', { character: character.name, error: error.message });
-      });
-    });
-    const exportButton = makeReferenceButton('导出角色');
-    exportButton.addEventListener('click', () => exportReferenceLibrary(character.id));
-    const deleteButton = makeReferenceButton('删除角色', 'danger');
-    deleteButton.addEventListener('click', () => removeReferenceCharacter(character.id).catch(error => {
-      setStatus(`删除失败：${error.message}`, 'error');
-    }));
-    actions.append(upload, exportButton, deleteButton, fileInput);
-
-    card.append(head, fields, notesField, styleFields, actions);
-    for (const [style, groupImages] of groups) {
-      const group = makeEl('div');
-      group.className = 'oair-reference-style-group';
-      const groupTitle = makeEl('strong');
-      groupTitle.textContent = referenceStyleLabel(style);
-      const groupGrid = makeEl('div');
-      groupGrid.className = 'oair-reference-image-grid';
-      groupGrid.append(...groupImages.map(record => renderReferenceImage(character, record)));
-      group.append(groupTitle, groupGrid);
-      card.appendChild(group);
-    }
-
-    list.appendChild(card);
-  }
+  renderStyleReferences();
 }
 
 function switchPanelTab(tabName) {
@@ -3273,7 +3851,15 @@ function switchPanelTab(tabName) {
   if (!generatedGallery) generatedGallery = createGallery(state.panel, { openLightbox: openImageLightbox, setStatus });
   state.panel.dataset.oairTab = tabName;
   if (tabName === 'gallery') generatedGallery.load().catch(error => setStatus(error.message, 'error'));
-  if (tabName === 'prompts') state.promptCompositionControls?.renderPreview();
+  if (tabName === 'generate') renderGenerateOverview();
+  if (tabName === 'prompts') {
+    state.promptCompositionControls?.renderPreview();
+    syncPromptTargetButtons();
+  }
+  if (tabName === 'settings') {
+    state.promptCompositionControls?.renderPreview();
+    renderGenerateOverview();
+  }
   qa('[data-oair-tab]').forEach(button => {
     const active = button.dataset.oairTab === state.activeTab;
     button.classList.toggle('active', active);
@@ -3287,6 +3873,27 @@ function switchPanelTab(tabName) {
   }
 }
 
+function syncPromptTargetButtons() {
+  const target = q('#oair_prompt_target')?.value || 'image';
+  qa('[data-prompt-target]').forEach(button => {
+    const active = button.dataset.promptTarget === target;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  });
+}
+
+function jumpToSettingsSection(sectionKey) {
+  switchPanelTab('settings');
+  if (!sectionKey) return;
+  const section = q(`[data-oair-section="${sectionKey}"]`);
+  if (!section) return;
+  if (section.tagName === 'DETAILS') section.open = true;
+  section.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  section.classList.add('oair-anchor-highlight');
+  setTimeout(() => section.classList.remove('oair-anchor-highlight'), 1200);
+}
+
+
 function setPanelVisible(visible) {
   if (!state.panel) return;
   if (!visible) flushPromptProfiles();
@@ -3294,6 +3901,7 @@ function setPanelVisible(visible) {
   if (visible) {
     syncPanelLayout();
     state.promptCompositionControls?.renderPreview();
+    renderGenerateOverview();
   }
 }
 
@@ -3652,6 +4260,7 @@ function makeUi() {
       next.mainPrompt = composePrompt(activePromptProfile(next)).text;
       tavern.saveSettings(next);
       state.settings = next;
+      renderGenerateOverview();
     },
     previewRequest: settings => {
       const text = q('#oair_test_prompt').value;
@@ -3664,11 +4273,6 @@ function makeUi() {
     setStatus,
   });
   state.disposers.push(() => state.promptCompositionControls.dispose());
-  for (const button of qa('[data-open-prompt]')) {
-    const handler = () => { switchPanelTab('prompts'); state.promptCompositionControls.showTarget(button.dataset.openPrompt); };
-    button.addEventListener('click', handler);
-    state.disposers.push(() => button.removeEventListener('click', handler));
-  }
   renderPromptProfileEditor();
   writeSettingsToUi();
   resetSteps();
@@ -3681,14 +4285,28 @@ function makeUi() {
 
   bindDom('#oair_btn_close', 'click', () => setPanelVisible(false));
   bindDom('#oair_btn_save', 'click', saveSettings);
-  bindDom('#oair_backend_save', 'click', saveSettings);
   qa('[data-oair-tab]').forEach(button => {
     const handler = () => switchPanelTab(button.dataset.oairTab);
     button.addEventListener('click', handler);
     state.disposers.push(() => button.removeEventListener('click', handler));
   });
   bindDom('#oair_fixed_style', 'change', updateFixedStyleSelection);
-  bindDom('#oair_btn_save_reference_settings', 'click', saveSettings);
+  bindDom('#oair_reference_new', 'click', () => {
+    openReferenceDraft(state.referenceTab === 'characters' ? 'character' : 'style');
+  });
+  qa('[data-reference-tab]').forEach(button => {
+    const handler = () => switchReferenceTab(button.dataset.referenceTab);
+    button.addEventListener('click', handler);
+    state.disposers.push(() => button.removeEventListener('click', handler));
+  });
+  bindDom('#oair_btn_cancel_reference_character', 'click', () => {
+    const nameInput = q('#oair_reference_new_name');
+    const aliasInput = q('#oair_reference_new_aliases');
+    if (nameInput) nameInput.value = '';
+    if (aliasInput) aliasInput.value = '';
+    state.referenceDraft = null;
+    renderReferenceLibrary();
+  });
   bindDom('#oair_btn_add_reference_character', 'click', createReferenceCharacter);
   bindDom('#oair_reference_new_name', 'keydown', event => {
     if (event.key === 'Enter') createReferenceCharacter();
@@ -3704,13 +4322,15 @@ function makeUi() {
       if (event.target) event.target.value = '';
     });
   });
-  bindDom('#oair_btn_test', 'click', () => runWithButtonBusy('#oair_btn_test', '生成中...', runImageTest));
+  bindDom('#oair_btn_test', 'click', () => runWithButtonBusy('#oair_btn_test', '生图中…', runImageTest));
 
   bindDom('#oair_btn_context_prompt', 'click', () => runWithButtonBusy('#oair_btn_context_prompt', '整理中...', runContextPromptOnly));
   bindDom('#oair_btn_extract_prompt', 'click', () => runWithButtonBusy('#oair_btn_extract_prompt', '提取中...', runExtractPromptFromMessage));
   const clearTestInputs = () => {
-    q('#oair_test_message').value = '';
+    const message = q('#oair_test_message');
+    if (message) message.value = '';
     setTestPrompt('');
+    renderGenerateOverview();
   };
   bindDom('#oair_btn_clear_test', 'click', clearTestInputs);
   bindDom('#oair_btn_paste_test', 'click', () => runWithButtonBusy('#oair_btn_paste_test', '读取中...', async () => {
@@ -3740,6 +4360,79 @@ function makeUi() {
       setStatus(`复制日志失败：${error.message}`, 'error');
     }
   });
+
+  for (const button of qa('[data-prompt-target]')) {
+    const handler = () => {
+      const target = q('#oair_prompt_target');
+      if (!target) return;
+      target.value = button.dataset.promptTarget;
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+      syncPromptTargetButtons();
+    };
+    button.addEventListener('click', handler);
+    state.disposers.push(() => button.removeEventListener('click', handler));
+  }
+  bindDom('#oair_prompt_target', 'change', syncPromptTargetButtons);
+
+  const onPanelClick = event => {
+    const promptLink = event.target.closest('[data-open-prompt]');
+    if (promptLink) {
+      switchPanelTab('prompts');
+      state.promptCompositionControls?.showTarget(promptLink.dataset.openPrompt);
+      syncPromptTargetButtons();
+      return;
+    }
+    const tabLink = event.target.closest('[data-open-tab]');
+    if (!tabLink) return;
+    const tab = tabLink.dataset.openTab;
+    if (tab === 'references') {
+      switchPanelTab('references');
+      if (tabLink.dataset.referenceTab) switchReferenceTab(tabLink.dataset.referenceTab);
+      return;
+    }
+    if (tab === 'settings') {
+      jumpToSettingsSection(tabLink.dataset.focusSection || '');
+      if (tabLink.dataset.focusDiagnostic) {
+        const diagnostics = q('[data-oair-section="settings-diagnostics"]');
+        if (diagnostics) {
+          if (diagnostics.tagName === 'DETAILS') diagnostics.open = true;
+          diagnostics.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        }
+      }
+      return;
+    }
+    switchPanelTab(tab);
+  };
+  panel.addEventListener('click', onPanelClick);
+  state.disposers.push(() => panel.removeEventListener('click', onPanelClick));
+
+  for (const button of qa('[data-reveal-secret]')) {
+    const key = button.dataset.revealSecret;
+    const input = q(`[data-oair-setting="${key}"]`);
+    if (!input) continue;
+    const handler = () => {
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      button.textContent = show ? '隐藏' : '显示';
+      button.setAttribute('aria-pressed', String(show));
+    };
+    button.addEventListener('click', handler);
+    state.disposers.push(() => button.removeEventListener('click', handler));
+  }
+
+  const onOverviewInput = event => {
+    if (event.target.matches('#oair_test_message, #oair_test_prompt')) renderGenerateOverview();
+  };
+  panel.addEventListener('input', onOverviewInput);
+  panel.addEventListener('change', onOverviewInput);
+  state.disposers.push(() => {
+    panel.removeEventListener('input', onOverviewInput);
+    panel.removeEventListener('change', onOverviewInput);
+  });
+
+  syncPromptTargetButtons();
+  syncReferenceTabs();
+  renderGenerateOverview();
 }
 
 function bindEvent(eventName, handler) {
@@ -3760,6 +4453,7 @@ export async function init() {
   bindEvent(tavernEvents.GENERATION_AFTER_COMMANDS, onGenerationAfterCommands);
   bindEvent(tavernEvents.MESSAGE_RECEIVED, onMessageReceived);
   const refreshFloorPreview = () => {
+    renderGenerateOverview();
     if (!state.panel.hidden && state.activeTab === 'prompts' && !q('#oair_test_prompt').value.trim()) {
       state.promptCompositionControls.inputChanged();
     }

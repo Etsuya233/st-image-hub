@@ -12,6 +12,8 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
   const root = find('#oair_composition_editor');
   const templateText = find('#oair_image_template_text');
   const images = find('#oair_composition_images');
+  const imageSkipped = find('#oair_composition_image_skipped');
+  const mainSkipped = find('#oair_composition_main_skipped');
   const select = find('#oair_composition_select');
   const name = find('#oair_composition_name');
   const list = find('#oair_composition_entries');
@@ -116,8 +118,8 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
     const builtIn = isImage && current.id === DEFAULT_IMAGE_PROMPT_TEMPLATE.id;
     name.value = current.name;
     name.readOnly = builtIn;
-    find('#oair_composition_select_label').textContent = isImage ? '当前模板' : '当前组合';
-    find('#oair_composition_name_label').textContent = isImage ? '模板名称' : '组合名称';
+    find('#oair_composition_select_label').textContent = isImage ? '选择模板' : '选择组合';
+    find('#oair_composition_name_label').textContent = isImage ? '重命名当前模板' : '重命名当前组合';
     find('#oair_composition_new').textContent = isImage ? '新建模板' : '新建组合';
     find('#oair_composition_copy').textContent = isImage ? '复制模板' : '复制组合';
     const deleteButton = find('#oair_composition_delete');
@@ -129,7 +131,7 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
     list.hidden = isImage;
     find('#oair_composition_add_field').hidden = isImage;
     find('#oair_composition_add').hidden = isImage;
-    find('#oair_composition_items_title').textContent = isImage ? '模板正文' : 'Prompt 条目';
+    find('#oair_composition_items_title').textContent = isImage ? '模板正文' : '提示词条目';
     if (isImage) {
       templateText.value = current.template;
       templateText.readOnly = builtIn;
@@ -143,23 +145,38 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
     if (value !== 'summary') target = value;
     find('#oair_prompt_summary').hidden = value !== 'summary';
     root.hidden = value === 'summary';
-    find('#oair_prompt_image_test').hidden = value !== 'image';
     find('#oair_composition_image_preview').hidden = value !== 'image';
     find('#oair_composition_main_preview').hidden = value !== 'main';
+    const profilePreview = find('#oair_profile_preview');
+    if (profilePreview) profilePreview.hidden = value !== 'summary' || !profilePreview.childElementCount;
     if (value !== 'summary') { renderEditor(); renderPreview(); }
   }
-  function renderPreview() {
-    if (!drafts) return;
-    try {
-      const current = settings();
-      find('#oair_composition_main_text').textContent = composePrompt(activePromptProfile(current)).text;
-      if (find('#oair_prompt_target').value !== 'image') return;
-      const request = previewRequest(current);
-      final.textContent = submittedText(request);
-      structure.textContent = JSON.stringify(requestPreviewBody(request.bodyForLog), null, 2);
-      images.replaceChildren(...request.referenceContext.images.map(image => {
+  function renderMainSkipped(trace) {
+    if (!mainSkipped) return;
+    const skipped = trace.filter(step => step.status === 'disabled' || step.status === 'empty');
+    mainSkipped.hidden = !skipped.length;
+    mainSkipped.textContent = skipped.length
+      ? `未发送：${skipped.map(step => `${step.name}（${step.status === 'disabled' ? '已关闭' : '没有内容'}）`).join('、')}`
+      : '';
+  }
+  function renderAttachments(referenceContext) {
+    images.replaceChildren();
+    const groups = [
+      { kind: 'character', label: '角色参考', items: referenceContext.images.filter(image => image.kind !== 'style') },
+      { kind: 'style', label: '画风参考', items: referenceContext.images.filter(image => image.kind === 'style') },
+    ];
+    let offset = 1;
+    for (const group of groups) {
+      if (!group.items.length) continue;
+      const section = el('section', 'oair-attachment-group');
+      section.dataset.group = group.kind;
+      const head = el('div', 'oair-attachment-title');
+      head.append(el('strong', '', group.label), el('span', 'oair-pill', `${group.items.length} 张`));
+      section.append(head);
+      const list = el('ol');
+      list.start = offset;
+      for (const image of group.items) {
         const item = el('li');
-        const label = image.kind === 'style' ? image.name : image.characterName;
         const thumbnail = image.thumbnailDataUrl || image.dataUrl;
         if (thumbnail) {
           const img = el('img');
@@ -168,17 +185,68 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
           img.loading = 'lazy';
           item.append(img);
         }
-        const caption = [label, image.fileName].filter(Boolean).join(' · ') || '参考图';
+        const label = group.kind === 'style'
+          ? (image.name || referenceContext.styleName || '画风')
+          : `${image.characterName || '角色'}${image.style ? `（${image.style}）` : ''}`;
+        const caption = [label, image.fileName].filter(Boolean).join(' · ');
         item.append(el('span', '', caption));
-        return item;
-      }));
-      hint.textContent = images.childElementCount ? '' : '本次无参考图';
+        list.append(item);
+        offset += 1;
+      }
+      section.append(list);
+      images.append(section);
+    }
+
+    const characterCount = referenceContext.images.filter(image => image.kind !== 'style').length;
+    const styleCount = referenceContext.images.filter(image => image.kind === 'style').length;
+    hint.textContent = referenceContext.images.length ? '' : '本次无参考图。';
+    if (imageSkipped) {
+      const notes = [];
+      if (!characterCount) notes.push(referenceContext.characters.length ? '匹配到角色，但没有对应造型的可用图片' : '未匹配到角色参考图');
+      if (!styleCount) notes.push('未选择画风参考图');
+      imageSkipped.hidden = !notes.length;
+      imageSkipped.textContent = notes.length ? `未发送：${notes.join('；')}。` : '';
+    }
+  }
+  function renderPreview() {
+    if (!drafts) return;
+    const current = settings();
+    const targetValue = find('#oair_prompt_target').value;
+    try {
+      const mainComposition = composePrompt(activePromptProfile(current));
+      find('#oair_composition_main_text').textContent = mainComposition.text;
+      renderMainSkipped(mainComposition.trace);
     } catch (error) {
-      hint.textContent = '无法预览：' + error.message;
+      find('#oair_composition_main_text').textContent = '';
+      if (mainSkipped) {
+        mainSkipped.hidden = false;
+        mainSkipped.textContent = `无法预览：${error.message}`;
+      }
+    }
+
+    let request = null;
+    let requestError = null;
+    try {
+      request = previewRequest(current);
+      structure.textContent = JSON.stringify(requestPreviewBody(request.bodyForLog), null, 2);
+    } catch (error) {
+      requestError = error;
+      structure.textContent = `无法生成请求结构预览：${error.message}`;
+    }
+    if (targetValue !== 'image') return;
+
+    if (requestError || !request) {
+      hint.textContent = `无法预览：${requestError?.message || '没有请求数据'}`;
       images.replaceChildren();
       final.textContent = '';
-      structure.textContent = '';
+      if (imageSkipped) {
+        imageSkipped.hidden = true;
+        imageSkipped.textContent = '';
+      }
+      return;
     }
+    final.textContent = submittedText(request);
+    renderAttachments(request.referenceContext);
   }
   function validate(scope, items, activeId) {
     if (scope === 'image') validateImagePromptTemplates(items, activeId);
@@ -232,7 +300,7 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
     changed();
   });
   listen(find('#oair_composition_save'), 'click', () => {
-    if (save()) setStatus(target === 'image' ? '生图模板已保存' : 'Prompt 组合已保存', 'ok');
+    if (save()) setStatus(target === 'image' ? '生图模板已保存' : '提示词组合已保存', 'ok');
   });
   listen(find('#oair_composition_new'), 'click', () => {
     const next = target === 'image'
@@ -250,6 +318,8 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
     const [profilesKey, activeKey] = TARGET_KEYS[target];
     const current = profile();
     if (target === 'image' ? current.id === DEFAULT_IMAGE_PROMPT_TEMPLATE.id : drafts[profilesKey].length < 2) return;
+    const win = doc.defaultView || window;
+    if (typeof win.confirm === 'function' && !win.confirm(`删除${target === 'image' ? '模板' : '组合'}“${current.name || current.id}”？`)) return;
     drafts[profilesKey] = drafts[profilesKey].filter(item => item.id !== current.id);
     drafts[activeKey] = target === 'image' ? DEFAULT_IMAGE_PROMPT_TEMPLATE.id : drafts[profilesKey][0].id;
     changed(); renderEditor();
@@ -284,7 +354,7 @@ export function createPromptCompositionControls(panel, { getSettings, readSettin
       const isImage = scope === 'image';
       const type = isImage ? 'st-image-hub-image-prompt-templates' : 'st-image-hub-prompt-compositions';
       if (payload.type !== type || payload.version !== 1 || (!isImage && payload.target !== scope)) {
-        throw new Error(isImage ? '请选择生图模板文件' : '请选择当前目标的 Prompt 组合文件');
+        throw new Error(isImage ? '请选择生图模板文件' : '请选择当前目标的提示词组合文件');
       }
       const items = isImage ? payload.templates : payload.profiles;
       validate(scope, items, payload.activeId);

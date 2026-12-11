@@ -182,10 +182,10 @@ export function createGallery(root, { openLightbox, setStatus }) {
                 ['保存时累计耗时', elapsedText(record.totalMs)],
                 ['请求次数', record.attempts == null ? '未记录' : String(record.attempts)],
                 ['模型 / 尺寸', `${record.parameters?.model ?? '未记录'} / ${record.parameters?.size ?? '未记录'}`],
-                ['生图 Prompt 模板', record.promptTemplate?.name ?? '未记录'],
+                ['生图提示词模板', record.promptTemplate?.name ?? '未记录'],
                 ['参考图', references.length ? references.map(({ characterName, fileName, style, kind, styleName }) => {
-                    if (kind === 'style') return `风格参考 · ${styleName}：${fileName}`;
-                    const label = typeof style === 'string' ? ` · ${style || '默认（留空）'}` : '';
+                    if (kind === 'style') return `画风参考 · ${styleName}：${fileName}`;
+                    const label = typeof style === 'string' ? ` · ${style || '默认造型（留空）'}` : '';
                     return `${characterName}${label}：${fileName}`;
                 }).join('、') : '未使用'],
             ],
@@ -323,7 +323,7 @@ export function createGallery(root, { openLightbox, setStatus }) {
         if (!visibleRecords.length) {
             box.append(records.length
                 ? emptyBox('没有符合筛选条件的图片。', true)
-                : emptyBox('图库还是空的。到「生图与设置」跑一次生图测试，或让角色正常回复一次，图片会自动存到这里。', false));
+                : emptyBox('图库还是空的。到「生图」生成一次，或让角色正常回复一次，图片会自动存到这里。', false));
             return;
         }
         for (const group of groupByDay(visibleRecords)) {
