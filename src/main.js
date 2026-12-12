@@ -1,5 +1,6 @@
 import { mountImageViewer } from './image-viewer.js';
-import { captureSource, sourceIsCurrent, saveGeneratedImage, listImages, createGallery } from './gallery.js';
+import { captureSource, sourceIsCurrent, saveGeneratedImage, listImages, listPreviews, createGallery } from './gallery.js';
+import { thumbnailUrl } from './gallery-index.js';
 import { blobToDataUrl, createThumbnail, createThumbnailLoader } from './thumbnails.js';
 import { createEntries } from './entry.js';
 import { imageRequestHeaders, parseImageExtraBody, settingsWithGenerationConfig } from './generation-config.js';
@@ -3732,10 +3733,12 @@ function renderReferenceLibrary(expandedId) {
 }
 
 function switchPanelTab(tabName) {
+  const previous = state.activeTab;
   state.activeTab = tabName;
   if (!generatedGallery) generatedGallery = createGallery(state.panel, { openLightbox: openImageLightbox, setStatus });
   state.panel.dataset.oairTab = tabName;
   if (tabName === 'gallery') generatedGallery.load().catch(error => setStatus(error.message, 'error'));
+  else if (previous === 'gallery') generatedGallery.hide();
   if (tabName === 'generate') renderGenerateOverview();
   if (tabName === 'prompts') {
     state.promptCompositionControls?.renderPreview();
@@ -3783,6 +3786,10 @@ function setPanelVisible(visible) {
   if (!state.panel) return;
   if (!visible) flushPromptProfiles();
   state.panel.hidden = !visible;
+  if (state.activeTab === 'gallery') {
+    if (visible) generatedGallery.load().catch(error => setStatus(error.message, 'error'));
+    else generatedGallery.hide();
+  }
   if (visible) {
     syncPanelLayout();
     state.promptCompositionControls?.renderPreview();
@@ -4240,7 +4247,7 @@ function makeUi() {
   bindDom('#oair_gallery_refresh', 'click', event => {
     event.preventDefault();
     event.stopPropagation();
-    generatedGallery.load().catch(error => setStatus(error.message, 'error'));
+    generatedGallery.load({ refresh: true }).catch(error => setStatus(error.message, 'error'));
   });
   bindDom('#oair_btn_clear_log', 'click', () => {
     state.logs = [];
@@ -4384,6 +4391,8 @@ export async function init() {
   W.ST_IMAGE_HUB_API = {
     version: 1,
     listImages,
+    listPreviews,
+    thumbnailUrl,
     async generate({ prompt }) {
       if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('绘图提示词必须为非空字符串');
       const result = await processPromptToImage(prompt, { previewOnly: true });

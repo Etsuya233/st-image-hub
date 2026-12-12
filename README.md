@@ -75,6 +75,7 @@ D:\programming\SillyTavern\data\default-user\extensions\st-image-hub
 | `src/prompt-composer.js` | 生图模板变量展开与主模型提示词组合 |
 | `src/prompt-composition-ui.js` | 生图模板编辑、发送预览与主模型组合编辑 |
 | `src/gallery.js` | ST 图片与元数据保存、来源快照、生成图库展示与筛选 |
+| `src/gallery-index.js` | 当前账号的图库摘要、预览路径和分批读取 |
 | `src/image-viewer.js` | 大图缩放、旋转、拖动及手势处理 |
 | `src/tavern.js` | ST 原生聊天读写、提示注入、世界书与文本生成接口、设置迁移 |
 | `src/entry.js` | 生图入口（魔法棒菜单项与悬浮窗按钮）与酒馆扩展设置里的入口选项 |
@@ -189,6 +190,8 @@ D:\programming\SillyTavern\data\default-user\extensions\st-image-hub
 
 图库卡片使用长边最多 320 像素的 JPEG 缩略图。生成图的缩略图保存在 `user/images/open-image2-thumbnails/`，参考图的缩略图缓存在浏览器 IndexedDB。缺少缩略图的旧图滚到可见区域附近时逐张补建，放大和下载使用原图。
 
+图库每页最多显示 48 张，筛选和全选覆盖所有符合条件的图片，翻页保留选择。离开图库或关闭面板时会释放卡片。首次打开时分批读取元数据，只在当前页面内保留用于预览和筛选的摘要。之后每次打开都会核对 ST 图片目录，补读新图并移除已删除的图片。点击详情时单独读取该图的完整记录。如果在外部改过同名 JSON，点「刷新」可重新读取全部记录。重新加载酒馆页面或切换账号会重新建立索引。
+
 每张图片对应一个 `user/files/open-image2-<图片ID>.json`，记录来源聊天与楼层内容、Persona 名称/描述、角色卡快照、原始和提交提示词、生成时间、请求耗时、保存前流程耗时、保存时累计耗时、请求次数、模型/尺寸和参考图信息。记录不包含图片 API 认证头或密钥。角色卡和聊天快照可能包含私人内容，请按聊天资料管理这些文件。
 
 「图库」页支持 Persona、角色卡与本地生成日期范围组合筛选，筛选会显示成可单独取消的标签。缩略图按本地日期分组（今天、昨天、具体日期），图上标出参考图数量与生成耗时；点击缩略图打开大图，来源聊天、角色卡、耗时、提示词与完整元数据在同一层里查看，也可以用“打开原图”下载。刷新图库会重新从 ST 读取文件。生成期间切换聊天或切换来源楼层的 swipe 时，结果保存到图库并跳过聊天写回。远程图片 URL 需要允许浏览器跨域下载；下载或保存失败会在状态中显示错误。元数据保存失败时，已保存的图片路径会出现在错误消息中，图库会明确报告缺失记录。
@@ -199,14 +202,19 @@ D:\programming\SillyTavern\data\default-user\extensions\st-image-hub
 
 ```js
 const hub = window.ST_IMAGE_HUB_API; // version: 1
-const images = await hub.listImages();
+const images = await (hub.listPreviews?.() ?? hub.listImages());
+const thumbnail = images.length ? hub.thumbnailUrl?.(images[0].imagePath) : undefined;
 const generated = await hub.generate({ prompt: 'Alice 在花园里喝茶' });
 ```
 
 `listImages(): Promise<ImageRecord[]>` 每次直接读取 ST 的 `open-image2` 图片目录及配套 JSON，按 `startedAt` 从新到旧返回全部记录，沿用生成图库的存储和读取规则。目录或元数据读取失败时 Promise 拒绝，不返回缺失元数据的半份列表。
 
+`listPreviews()` 复用图库摘要，按相同顺序返回只含 `id`、`imagePath`、`prompt`、`startedAt`、`savedAt` 的记录。并发请求共用一次读取。`listPreviews({ refresh: true })` 强制重读全部元数据。目录或所需元数据读取失败时 Promise 拒绝，后续调用会重试缺失项。
+
+`thumbnailUrl(imagePath)` 把 Hub 原图路径转换为对应的 JPEG 缩略图地址，无法识别时返回 `undefined`。该函数不发请求，不能保证旧图已经有缩略图。调用方可以在缩略图加载失败时回退到原图。两个新增方法均可在版本 1 上按需检测。
+
 `generate({ prompt: string }): Promise<ImageRecord[]>` 接受非空的用户绘图描述，直接使用当前已保存的图片服务设置，并按描述中的角色名、别名匹配角色图，附上当前聊天选定画风的样图；不提取聊天上下文、不调用提示词整理、不修改 ST 聊天正文。后端一次返回多张图时，全部图片及元数据保存完成后返回本批完整记录。每条记录至少包含 `id`、`imagePath`、`prompt`、`startedAt`、`savedAt`，并保留 `source`、`submittedPrompt`、`parameters`、`references` 与耗时等现有元数据。`imagePath` 为可直接展示的 ST 图片地址。
 
 聊天自动生图在后台串行排队，不阻塞发送下一条消息。切换聊天会清掉排队中的任务；已经开始请求生图的任务出图后只保存到图库，不写回旧消息。「自动生图完成后」可选「保存到图库并嵌入消息」或「仅保存到图库，不嵌入」。
 
-API、面板生图和自动生图共用生成忙状态。自动任务在已有任务完成后再执行；繁忙时新发起的 API 或面板生图调用会明确拒绝。关闭面板、返回手机 Home 或离开手机生图页面不会取消任务；调用方可以停止展示迟到结果，Image Hub 仍继续保存资产。API 没有订阅、同步或取消接口；调用方需要刷新图库时重新调用 `listImages()`。生成或保存失败时 Promise 拒绝；多图保存中途失败前已成功保存的资产保留，可从图库重新读取。
+API、面板生图和自动生图共用生成忙状态。自动任务在已有任务完成后再执行，繁忙时新发起的 API 或面板生图调用会明确拒绝。关闭面板、返回手机 Home 或离开手机生图页面不会取消任务。调用方可以停止展示迟到结果，Image Hub 仍继续保存资产。API 没有订阅、同步或取消接口，调用方需要刷新图库时重新调用 `listPreviews()` 或 `listImages()`。生成或保存失败时 Promise 拒绝，多图保存中途失败前已成功保存的资产保留，可从图库重新读取。
