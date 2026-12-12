@@ -23,7 +23,7 @@ function fixture({ matchedImages = [] } = {}) {
   let template = { id: 'first-template' };
   const state = {
     settings: { enabled: true, processAssistantMessages: true, appendImageToMessage: true, serviceUrl: 'mock' },
-    autoImageQueue: [], activeAutoImage: null, autoImageDrainTimer: null, autoImageEpoch: 0, autoImageSeen: new WeakSet(), currentRun: null,
+    autoImageQueue: [], activeAutoImage: null, autoImageDrainTimer: null, autoImageEpoch: 0, autoImageSeen: new WeakMap(), currentRun: null,
   };
   const captureSource = messageId => ({ chat: { id: chatId, messageId, message: { ...chat[messageId] } } });
   const context = vm.createContext({
@@ -91,7 +91,10 @@ function fixture({ matchedImages = [] } = {}) {
     restore(old) { chatId = 'A'; chat = old; context.clearAutoImageQueue(); },
     selectStyle(style) { fixedStyle = style; },
     selectTemplate(value) { template = value; },
-    swipe(index) { chat[index].swipe_id++; },
+    swipe(index, mes, version = chat[index].swipe_id + 1) {
+      Object.assign(chat[index], { mes, swipe_id: version });
+      context.onMessageReceived(index, 'swipe');
+    },
     replace(index, replacement) { chat[index] = replacement; },
   };
 }
@@ -280,10 +283,9 @@ for (const delayed of [false, true]) {
       assert.equal(f.saved.length, 1);
       assert.deepEqual(f.writes.map(([, id]) => id), embed ? [1] : []);
       f.context.onMessageReceived(delayed ? 3 : 1);
-      f.swipe(delayed ? 3 : 1);
-      f.context.onMessageReceived(delayed ? 3 : 1);
+      f.swipe(delayed ? 3 : 1, 'pic:new');
       await f.tick();
-      assert.deepEqual(f.requests, ['first']);
+      assert.deepEqual(f.requests, delayed ? ['first'] : ['first', 'new']);
     });
   }
 }
@@ -309,24 +311,61 @@ test('延后模式慢请求保持串行，切换对话清队列并禁止切回�
   assert.deepEqual(f.writes, []);
 });
 
-test('请求期间 swipe 只保存，重复事件和失败不自动收费重试', async () => {
+test('原回复无标签时，新 swipe 可以生图，重复事件和切回旧版本不重复生图', async () => {
+  const f = fixture();
+  f.receive('story');
+  await f.tick();
+  for (const prompt of ['one', 'two']) {
+    f.swipe(0, 'pic:' + prompt);
+    f.context.onMessageReceived(0, 'swipe');
+    await f.tick();
+    assert.equal(f.requests.at(-1), prompt);
+    f.pending.shift().finish();
+    await f.tick();
+  }
+  f.swipe(0, 'pic:one', 1);
+  await f.tick();
+  assert.deepEqual(f.requests, ['one', 'two']);
+});
+
+test('出队前切换 swipe 时只为当前版本生图', async () => {
+  const f = fixture();
+  f.receive('pic:first');
+  f.swipe(0, 'pic:second');
+  await f.tick();
+  await f.tick();
+  assert.deepEqual(f.requests, ['second']);
+});
+
+test('请求期间 swipe 时旧图只存图库，新版本串行生成并写回', async () => {
   const f = fixture();
   f.receive('pic:first');
   f.context.onMessageReceived(0);
   await f.tick();
-  f.swipe(0);
-  f.context.onMessageReceived(0);
+  f.swipe(0, 'pic:second');
+  await f.tick();
+  assert.deepEqual(f.requests, ['first']);
   f.pending.shift().finish();
   await f.tick();
   assert.equal(f.saved.length, 1);
   assert.deepEqual(f.writes, []);
+  await f.tick();
+  assert.deepEqual(f.requests, ['first', 'second']);
+  f.pending.shift().finish();
+  await f.tick();
+  assert.equal(f.writes.length, 1);
+  assert.match(f.writes[0][2], /second\.png/);
+});
+
+test('同一版本失败后重复事件不自动收费重试', async () => {
+  const f = fixture();
   f.receive('pic:failure');
   await f.tick();
   f.pending.shift().fail();
   await f.tick();
-  f.context.onMessageReceived(1);
+  f.context.onMessageReceived(0);
   await f.tick();
-  assert.deepEqual(f.requests, ['first', 'failure']);
+  assert.deepEqual(f.requests, ['failure']);
 });
 
 test('延后模式自动总开关关闭时不入队，旧楼层事件不触发', async () => {

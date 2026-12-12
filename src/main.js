@@ -43,7 +43,7 @@ const state = {
   activeAutoImage: null,
   autoImageDrainTimer: null,
   autoImageEpoch: 0,
-  autoImageSeen: new WeakSet(),
+  autoImageSeen: new WeakMap(),
   currentRun: null,
   panel: null,
   entries: null,
@@ -1569,10 +1569,15 @@ function onMessageReceived(messageIdLike, ...args) {
   const message = tavern.getChatMessages(messageId)?.[0];
   const entry = chat[messageId];
   if (!entry || !message) return;
-  // Claim once per message object, including swipes, failures and completed jobs.
-  // Keep claims across chat changes so returning cannot resubmit in-flight work.
-  if (state.autoImageSeen.has(entry)) return;
-  state.autoImageSeen.add(entry);
+  // Swipes share a message object. Deduplicate the target version even in delayed mode.
+  const swipeId = entry.swipe_id ?? 0;
+  let seen = state.autoImageSeen.get(entry);
+  if (!seen) {
+    seen = new Set();
+    state.autoImageSeen.set(entry, seen);
+  }
+  if (seen.has(swipeId)) return;
+  seen.add(swipeId);
 
   state.autoImageQueue.push({
     epoch: state.autoImageEpoch, messageId, entry, message,
