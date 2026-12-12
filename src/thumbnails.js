@@ -16,15 +16,15 @@ export function blobToDataUrl(blob) {
     });
 }
 
-export async function createThumbnail(blob, doc = document) {
-    const url = URL.createObjectURL(blob);
+export async function createThumbnail(source, doc = document) {
+    const objectUrl = typeof source === 'string' ? null : URL.createObjectURL(source);
     const image = doc.createElement('img');
     const canvas = doc.createElement('canvas');
     try {
         await new Promise((resolve, reject) => {
             image.onload = resolve;
             image.onerror = () => reject(new Error('无法解码缩略图来源'));
-            image.src = url;
+            image.src = objectUrl ?? source;
         });
         const scale = Math.min(1, thumbnailSize / Math.max(image.naturalWidth, image.naturalHeight));
         canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
@@ -40,7 +40,7 @@ export async function createThumbnail(blob, doc = document) {
         });
     } finally {
         image.removeAttribute('src');
-        URL.revokeObjectURL(url);
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
         canvas.width = 0;
         canvas.height = 0;
     }

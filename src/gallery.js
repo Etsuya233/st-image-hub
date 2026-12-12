@@ -3,12 +3,13 @@ import { user_avatar } from '/scripts/personas.js';
 import { getCurrentUserHandle } from '/scripts/user.js';
 import { blobToDataUrl, createThumbnail, createThumbnailLoader, queueThumbnail } from './thumbnails.js';
 import { createGalleryIndex, previewFields, readBatches, thumbnailFolder } from './gallery-index.js';
+import { encodeMetadata, prepareGeneratedImage } from './generated-image.js';
 
 const folder = 'open-image2';
 const pageSize = 48;
 
-async function saveThumbnail(blob, id) {
-    const thumbnail = await createThumbnail(blob);
+async function saveThumbnail(source, id) {
+    const thumbnail = await createThumbnail(source);
     const dataUrl = await blobToDataUrl(thumbnail);
     return saveBase64AsFile(dataUrl.split(',')[1], thumbnailFolder, id, 'jpg');
 }
@@ -45,28 +46,23 @@ export function sourceIsCurrent(source, expectedMessage) {
 }
 
 export async function saveGeneratedImage(url, metadata) {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`下载生成图片失败：${response.status}`);
-    const blob = await response.blob();
-    const format = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }[blob.type];
-    if (!format) throw new Error(`不支持的生成图片类型：${blob.type}`);
+    const { base64, format, thumbnailSource } = await prepareGeneratedImage(url);
     const id = uuidv4();
-    const imagePath = await saveBase64AsFile((await blobToDataUrl(blob)).split(',')[1], folder, id, format);
+    const imagePath = await saveBase64AsFile(base64, folder, id, format);
     const savedAt = new Date().toISOString();
     const record = { version: 1, id, imagePath, ...metadata, savedAt,
         totalMs: new Date(savedAt) - new Date(metadata.startedAt) };
-    const bytes = new TextEncoder().encode(JSON.stringify(record));
-    let binary = '';
-    for (const byte of bytes) binary += String.fromCharCode(byte);
     const upload = await fetch('/api/files/upload', {
         method: 'POST', headers: SillyTavern.getContext().getRequestHeaders(),
-        body: JSON.stringify({ name: `open-image2-${id}.json`, data: btoa(binary) }),
+        body: JSON.stringify({ name: `open-image2-${id}.json`, data: encodeMetadata(record) }),
     });
     if (!upload.ok) throw new Error(`图片已保存到 ${imagePath}，元数据保存失败：${upload.status}`);
     try {
-        await queueThumbnail(() => saveThumbnail(blob, id));
+        await queueThumbnail(() => saveThumbnail(thumbnailSource, id));
     } catch (error) {
-        console.warn('[Image Hub] 保存缩略图失败', error);
+        // The original and its metadata are already saved. A broken console
+        // must not cause callers to retry a completed generation.
+        try { console.warn('[Image Hub] 保存缩略图失败', error); } catch {}
     }
     return record;
 }

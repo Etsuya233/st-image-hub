@@ -3,17 +3,20 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import { imageErrorDetail, parseImageResponse } from '../src/image-response.js';
 import { defaultSettings } from '../src/defaults.js';
 import { imageRequestHeaders, parseImageExtraBody } from '../src/generation-config.js';
 
 const source = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
 const section = (start, end) => source.slice(source.indexOf(start), source.indexOf(end));
 const generationCode = [
+  section('function nowLabel(', 'function markSettingsDirty('),
+  section('function parseRegexFromSetting(', 'function decodeHtmlEntities('),
   section('function getRetryStatuses(', 'function sleep('),
   section('function normalizeReferenceStyle(', 'function getIndexedDbApi('),
   section('function dataUrlToBlob(', 'async function fetchWithTimeout('),
-  section('async function callImageApi(', 'function extractUrlsByRegex('),
-  section('function imageMarkdown(', 'async function onGenerationAfterCommands('),
+  section('async function callImageApi(', 'function imageFileExtension('),
+  section('function collectImageUrls(', 'async function onGenerationAfterCommands('),
 ].join('\n');
 
 const sourceSnapshot = { messageId: 12 };
@@ -30,8 +33,10 @@ function fixture(overrides = {}, fetchImage) {
     activeImagePromptTemplateId: 'studio',
     ...overrides,
   };
+  const frames = [];
   const state = {
-    settings,
+    settings, logs: [],
+    uiWindow: { requestAnimationFrame: run => frames.push(run) },
     referenceImages: new Map(['alice', 'bob'].map(id => [id, {
       id, characterId: id, fileName: `${id}.png`, dataUrl: 'data:image/png;base64,AA==',
     }])),
@@ -40,19 +45,20 @@ function fixture(overrides = {}, fetchImage) {
   const chatMetadata = {};
   const context = vm.createContext({
     SillyTavern: { getContext: () => ({ chatId: 'one', chatMetadata }) },
-    state, imagePromptComposition, structuredClone, parseImageExtraBody, imageRequestHeaders, performance, FormData, Blob, atob,
+    NS: 'test', MAX_LOGS: 120, console: { log() {}, error() {} },
+    renderLogs() { throw new Error('log panel unavailable'); },
+    state, defaultSettings, imageErrorDetail, parseImageResponse, imagePromptComposition, structuredClone, parseImageExtraBody, imageRequestHeaders, performance, FormData, Blob, atob,
     generatedGallery: null,
-    resetSteps() {}, setElapsed() {}, setStatus() {}, addLog() {}, updateStep() {},
-    scheduleAutoImageDrain() {}, sleep: async () => {}, clip: value => value,
-    collectImageUrls: () => [{ url: 'https://example.com/generated.png' }],
+    resetSteps() {}, setElapsed() {}, setStatus() {}, updateStep() {},
+    scheduleAutoImageDrain() {}, sleep: async () => {},
     saveGeneratedImage: async (imagePath, metadata) => ({ imagePath, ...metadata }),
     fetchWithTimeout: async (url, request) => {
       requests.push(request.body);
-      return fetchImage?.(requests.length, state.settings) ?? new Response('{}');
+      return fetchImage?.(requests.length, state.settings) ?? Response.json({ url: 'https://example.com/generated.png' });
     },
   });
   vm.runInContext(generationCode, context);
-  return { ...context, requests, chatMetadata };
+  return { ...context, requests, chatMetadata, frames };
 }
 
 function addStyle(app) {
@@ -67,7 +73,7 @@ function addStyle(app) {
 
 test('手动与预览发送相同文本，保留原始换行和字面量，图库和重试使用首次请求', async () => {
   const app = fixture({}, (attempt, settings) => {
-    if (attempt > 1) return new Response('{}');
+    if (attempt > 1) return Response.json({ url: 'https://example.com/generated.png' });
     settings.imagePromptTemplates[0].template = '重新编辑的模板';
     return new Response('{}', { status: 503 });
   });
@@ -119,4 +125,70 @@ test('各请求格式均拒绝额外请求体接管模板文本', () => {
       assert.throws(() => app.buildImageRequest('Alice', app.resolveReferenceContext('Alice')), /prompt|messages/i);
     }
   }
+});
+
+test('大图解析和保存不依赖控制台或异步日志渲染，日志里仅保留响应摘要', async () => {
+  const b64 = 'aABC'.repeat(2 * 1024 * 1024);
+  const body = JSON.stringify({ data: [{ b64_json: b64, revised_prompt: 'private-response' }] });
+  const app = fixture({}, () => new Response(body));
+  let consoleWrites = 0;
+  app.console.log = () => { consoleWrites++; throw new Error('console failed'); };
+  const { records } = await app.processPromptToImage('Alice', { sourceSnapshot, previewOnly: true });
+  assert.equal(records[0].imagePath, 'data:image/png;base64,' + b64);
+  assert.equal(app.requests.length, 1);
+  assert.ok(consoleWrites > 0);
+  const response = app.state.logs.find(item => item.title === '图片 API 返回');
+  assert.equal(response.payload.status, 200);
+  assert.equal(response.payload.responseChars, body.length);
+  assert.equal(app.state.logs[0].payload.imageCount, 1);
+  assert.doesNotMatch(JSON.stringify(app.state.logs), /private-response|aABCaABC|data:image/);
+  assert.equal(app.frames.length, 1);
+  assert.doesNotThrow(() => app.frames.shift()());
+});
+
+test('脱敏失败不影响后续日志，普通提示词变量保留原文', () => {
+  const app = fixture();
+  assert.doesNotThrow(() => app.addLog('info', 'bad', { get value() { throw new Error('getter'); } }));
+  const variables = { description: '示例格式 data:image/png;base64,ABC', base64Example: 'human-readable' };
+  assert.deepEqual(JSON.parse(app.safeStringify(variables)), variables);
+  app.addLog('info', 'good', { ...variables, b64_json: 'secret-data', url: 'https://x/?token=private' });
+  assert.equal(app.state.logs.length, 1);
+  assert.doesNotMatch(JSON.stringify(app.state.logs), /ABC|secret-data|private/);
+});
+
+test('错误响应只保留简短说明，超大响应与其他字段不会写入错误日志', async () => {
+  for (const data of [{ error: 'bad' }, { error: { message: 'bad' } }, { detail: 'bad' }, { message: 'bad' }]) {
+    assert.equal(imageErrorDetail(data, ''), 'bad');
+  }
+  assert.equal(imageErrorDetail(null, 'unavailable'), 'unavailable');
+  const body = { error: { message: 'A'.repeat(4096) }, b64_json: 'private' };
+  const app = fixture({}, () => Response.json(body, { status: 400 }));
+  app.console.error = () => { throw new Error('bad console'); };
+  await assert.rejects(app.processPromptToImage('Alice', { sourceSnapshot, previewOnly: true }), /400/);
+  assert.doesNotMatch(JSON.stringify(app.state.logs), /A{100}|private|bad console/);
+});
+
+test('结构化图片跳过默认回退匹配，混合多图保留 URL 顺序并去重', () => {
+  const regex = /!\[[^\]]*\]\(([^)\s]+)\)/g;
+  const scanned = [];
+  regex[Symbol.matchAll] = function (text) {
+    scanned.push(text);
+    return RegExp.prototype[Symbol.matchAll].call(this, text);
+  };
+  const data = { data: [
+    { b64_json: 'AQ==', url: '/a.png', image_url: { url: 'https://x/y' } },
+    { base64: 'AQ==', image_base64: 'data:image/jpeg;base64,Ag==' },
+    { text: '![图](/b.jpg) ![图](/a.png)' },
+  ] };
+  const urls = parseImageResponse(data, JSON.stringify(data), regex).map(item => item.url);
+  assert.deepEqual(urls, ['/a.png', 'https://x/y', 'data:image/png;base64,AQ==', 'data:image/jpeg;base64,Ag==', '/b.jpg']);
+  assert.ok(scanned.every(text => !text.includes('AQ==') && !text.includes('Ag==')));
+});
+
+test('自定义正则同时支持 JSON 语法和解码后的文本，纯文本 Markdown 仍可用', () => {
+  const data = { remote: '/one.png', text: 'url=/two.png' };
+  const custom = fixture({ responseImageRegex: '/(?:"remote":"|url=)([^"]+)/g' });
+  const urls = custom.collectImageUrls(data, JSON.stringify(data)).map(item => item.url);
+  assert.deepEqual(urls, ['/two.png', '/one.png']);
+  assert.equal(fixture().collectImageUrls(null, '![a](https://x/y)')[0].url, 'https://x/y');
 });

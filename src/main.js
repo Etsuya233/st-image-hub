@@ -1,5 +1,6 @@
 import { mountImageViewer } from './image-viewer.js';
 import { captureSource, sourceIsCurrent, saveGeneratedImage, listImages, listPreviews, createGallery } from './gallery.js';
+import { parseImageResponse, imageErrorDetail } from './image-response.js';
 import { thumbnailUrl } from './gallery-index.js';
 import { blobToDataUrl, createThumbnail, createThumbnailLoader } from './thumbnails.js';
 import { createEntries } from './entry.js';
@@ -117,29 +118,38 @@ function maskSecret(value) {
   return `${text.slice(0, 4)}****${text.slice(-4)}`;
 }
 
-function sanitize(value, depth = 0) {
+function sanitize(value, depth = 0, forLog = false) {
   if (depth > 6) return '[Object depth limit]';
   if (value == null) return value;
   if (typeof value === 'string') {
-    if (/^data:image\/[^;]+;base64,/i.test(value)) {
+    // Inspect only the part that would appear in the log. A full Base64 regex
+    // can exhaust Chromium's regex stack before a large image is even saved.
+    // Prompt variables share this serializer. Keep normal prose intact there.
+    const visible = forLog ? value.slice(0, 6000) : value;
+    if (forLog ? /data:image\//i.test(visible) : /^data:image\/[^;]+;base64,/i.test(value)) {
       return `[data image omitted, length=${value.length}]`;
     }
-    if (/^[A-Za-z0-9+/=]{3000,}$/.test(value)) {
+    if (forLog && /(?:\bbearer\s+|(?:api[-_]?key|token|password|secret|signature)["']?\s*[:=])/i.test(visible)) {
+      return '[敏感内容已隐藏]';
+    }
+    if (visible.length >= 3000 && !/[^A-Za-z0-9+/=]/.test(visible)) {
       return `[base64 omitted, length=${value.length}]`;
     }
     return clip(value, 6000);
   }
   if (typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.slice(0, 50).map(item => sanitize(item, depth + 1));
+  if (Array.isArray(value)) return value.slice(0, 50).map(item => sanitize(item, depth + 1, forLog));
 
   const out = {};
   for (const [key, item] of Object.entries(value)) {
-    if (/^headers$/i.test(key)) {
+    if (forLog && /b64|base64/i.test(key) && typeof item === 'string') {
+      out[key] = '[base64 omitted, length=' + item.length + ']';
+    } else if (/^headers$/i.test(key)) {
       out[key] = '[请求头内容已隐藏]';
     } else if (/api.?key|authorization|bearer|token|password|secret|key$/i.test(key)) {
-      out[key] = maskSecret(item);
+      out[key] = forLog ? '****' : maskSecret(item);
     } else {
-      out[key] = sanitize(item, depth + 1);
+      out[key] = sanitize(item, depth + 1, forLog);
     }
   }
   return out;
@@ -170,25 +180,37 @@ function scheduleUiRender(kind, render) {
 }
 
 function scheduleRenderLogs() {
-  scheduleUiRender('logs', renderLogs);
+  scheduleUiRender('logs', () => logSafely(renderLogs));
 }
 
 function scheduleRenderSteps() {
   scheduleUiRender('steps', renderSteps);
 }
 
+// A broken log sink must never interrupt generation, trigger a retry or hide
+// the original API error. The deferred UI callback needs its own boundary.
+function logSafely(write) {
+  try {
+    write();
+  } catch {
+    // Logging the failure here could invoke the same failing sink again.
+  }
+}
+
 function addLog(level, title, payload) {
-  const safePayload = sanitize(payload);
-  const item = {
-    time: nowLabel(),
-    level,
-    title,
-    payload: safePayload,
-  };
-  state.logs.unshift(item);
-  state.logs = state.logs.slice(0, MAX_LOGS);
-  scheduleRenderLogs();
-  console[level === 'error' ? 'error' : 'log'](`[${NS}] ${title}`, safePayload);
+  logSafely(() => {
+    const safePayload = sanitize(payload, 0, true);
+    const item = {
+      time: nowLabel(),
+      level,
+      title,
+      payload: safePayload,
+    };
+    state.logs.unshift(item);
+    state.logs = state.logs.slice(0, MAX_LOGS);
+    scheduleRenderLogs();
+    console[level === 'error' ? 'error' : 'log'](`[${NS}] ${title}`, safePayload);
+  });
 }
 
 function markSettingsDirty() {
@@ -1084,8 +1106,7 @@ async function callImageApi(prompt, referenceContext, imageTemplate) {
       status: response.status,
       statusText: response.statusText,
       elapsedMs: Math.round(elapsedMs),
-      json: data,
-      text: data ? undefined : responseText,
+      responseChars: responseText.length,
     });
 
     if (response.ok) {
@@ -1093,8 +1114,8 @@ async function callImageApi(prompt, referenceContext, imageTemplate) {
       return { data, responseText, elapsedMs, request, attempt };
     }
 
-    const errorText = data?.error?.message || responseText || response.statusText;
-    lastError = new Error(`图片 API 请求失败：${response.status} ${response.statusText}，响应：${clip(errorText, 1200)}`);
+    const errorText = imageErrorDetail(data, responseText);
+    lastError = new Error(`图片 API 请求失败：${response.status} ${response.statusText}，响应：${errorText}`);
     const shouldRetry = attempt < maxAttempts && retryStatuses.has(Number(response.status));
     if (!shouldRetry) {
       updateStep('api', 'fail', `${response.status} ${response.statusText}`);
@@ -1106,29 +1127,6 @@ async function callImageApi(prompt, referenceContext, imageTemplate) {
   }
 
   throw lastError || new Error('图片 API 请求失败：未知错误');
-}
-
-function extractUrlsByRegex(text) {
-  const regex = parseRegexFromSetting(
-    state.settings.responseImageRegex,
-    '/!\\[[^\\]]*\\]\\(([^)\\s]+)\\)/g',
-  );
-  regex.lastIndex = 0;
-  const urls = [];
-  let match;
-  while ((match = regex.exec(text || '')) !== null) {
-    if (match[1]) urls.push(match[1].trim());
-    if (regex.lastIndex === match.index) regex.lastIndex += 1;
-  }
-  return urls;
-}
-
-function looksLikeImageUrl(value) {
-  const text = String(value || '').trim();
-  return /^data:image\//i.test(text)
-    || /^blob:/i.test(text)
-    || /^https?:\/\//i.test(text)
-    || /^\/[^/\s][^\s]*\.(png|jpe?g|webp|gif|bmp|svg)(\?|#|$)/i.test(text);
 }
 
 function imageFileExtension(url) {
@@ -1342,58 +1340,8 @@ function appendImageActionButtons(host, doc, url, prompt = '', inlineStyle = fal
 }
 
 function collectImageUrls(data, responseText) {
-  const urls = [];
-  const seen = new Set();
-
-  function push(value, source) {
-    const text = String(value || '').trim();
-    if (!text) return;
-    if (looksLikeImageUrl(text)) {
-      if (!seen.has(text)) {
-        seen.add(text);
-        urls.push({ url: text, source });
-      }
-    }
-  }
-
-  function pushBase64(value, source) {
-    const text = String(value || '').trim();
-    if (!text) return;
-    const url = text.startsWith('data:image/') ? text : `data:image/png;base64,${text}`;
-    push(url, source);
-  }
-
-  function visit(node, path = [], depth = 0) {
-    if (depth > 8 || node == null) return;
-    const key = String(path[path.length - 1] || '');
-    if (typeof node === 'string') {
-      if (/b64|base64/i.test(key) && /^[A-Za-z0-9+/=\s]+$/.test(node) && node.length > 100) {
-        pushBase64(node.replace(/\s+/g, ''), path.join('.'));
-      } else if (/url|uri|src|image|href|file/i.test(key)) {
-        push(node, path.join('.'));
-      }
-      extractUrlsByRegex(node).forEach(url => push(url, `${path.join('.') || 'text'} markdown`));
-      return;
-    }
-    if (Array.isArray(node)) {
-      node.forEach((item, index) => visit(item, [...path, index], depth + 1));
-      return;
-    }
-    if (typeof node === 'object') {
-      if (node.url) push(node.url, [...path, 'url'].join('.'));
-      if (node.image_url?.url) push(node.image_url.url, [...path, 'image_url.url'].join('.'));
-      if (node.b64_json) pushBase64(node.b64_json, [...path, 'b64_json'].join('.'));
-      if (node.base64) pushBase64(node.base64, [...path, 'base64'].join('.'));
-      if (node.image_base64) pushBase64(node.image_base64, [...path, 'image_base64'].join('.'));
-      for (const [childKey, child] of Object.entries(node)) {
-        visit(child, [...path, childKey], depth + 1);
-      }
-    }
-  }
-
-  visit(data);
-  extractUrlsByRegex(responseText || '').forEach(url => push(url, 'response text markdown'));
-  return urls;
+  const regex = parseRegexFromSetting(state.settings.responseImageRegex, defaultSettings.responseImageRegex);
+  return parseImageResponse(data, responseText, regex);
 }
 
 function imageMarkdown(url) {
@@ -1423,6 +1371,19 @@ function submittedImageRequestText(request) {
     ? body.prompt ?? ''
     : JSON.stringify(body.prompt, null, 2);
   return prompt;
+}
+
+// Keep the raw response and parsed JSON out of the asynchronous save loop.
+function parseImageResult({ data, responseText, request, elapsedMs, attempt }) {
+  const completedAt = new Date().toISOString();
+  updateStep('parse', 'running', '正在解析图片链接');
+  const urls = collectImageUrls(data, responseText);
+  if (!urls.length) {
+    updateStep('parse', 'fail', '没有找到图片 URL 或 base64 图片字段');
+    throw new Error('图片 API 返回成功，但没有解析到图片。请检查 media/data/url/b64_json 或返回图片正则。');
+  }
+  updateStep('parse', 'ok', `找到 ${urls.length} 张图片`);
+  return { urls, completedAt, request, elapsedMs, attempt };
 }
 
 async function processPromptToImage(prompt, options = {}) {
@@ -1460,17 +1421,9 @@ async function processPromptToImage(prompt, options = {}) {
       })),
       images: referenceContext.images.map(referenceImageMetadata),
     });
-    const result = await callImageApi(prompt, referenceContext, options.autoJob?.imageTemplate);
+    const result = parseImageResult(await callImageApi(prompt, referenceContext, options.autoJob?.imageTemplate));
+    const { completedAt, urls } = result;
     const submittedReferences = result.request.referenceContext;
-
-    const completedAt = new Date().toISOString();
-    updateStep('parse', 'running', '正在解析图片链接');
-    const urls = collectImageUrls(result.data, result.responseText);
-    if (!urls.length) {
-      updateStep('parse', 'fail', '没有找到图片 URL 或 base64 图片字段');
-      throw new Error('图片 API 返回成功，但没有解析到图片。请检查 media/data/url/b64_json 或返回图片正则。');
-    }
-    updateStep('parse', 'ok', `找到 ${urls.length} 张图片`);
     updateStep('write', 'running', '正在保存图片与元数据到 ST');
     const records = [];
     const submittedPrompt = submittedImageRequestText(result.request);
@@ -1505,6 +1458,7 @@ async function processPromptToImage(prompt, options = {}) {
     addLog('info', '图片生成流程完成', {
       prompt,
       imageUrl: first.url,
+      imageCount: records.length,
       totalMs: Math.round(totalMs),
     });
     return {
@@ -4178,7 +4132,7 @@ function makeUi() {
   renderPromptProfileEditor();
   writeSettingsToUi();
   resetSteps();
-  renderLogs();
+  logSafely(renderLogs);
   renderReferenceLibrary();
   bindPromptProfileEditor();
   bindProfilePreview();
@@ -4251,7 +4205,7 @@ function makeUi() {
   });
   bindDom('#oair_btn_clear_log', 'click', () => {
     state.logs = [];
-    renderLogs();
+    logSafely(renderLogs);
     setStatus('日志已清空', 'ok');
   });
   bindDom('#oair_btn_copy_log', 'click', async () => {
