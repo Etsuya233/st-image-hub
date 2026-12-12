@@ -113,6 +113,7 @@ D:\programming\SillyTavern\data\default-user\extensions\st-image-hub
 | `{{prompt}}` | 本次画面描述 |
 | `{{style}}` | 当前聊天所选画风的文字说明 |
 | `{{character_refs}}` | 实际发送的角色图片编号和名称 |
+| `{{character_notes}}` | 仅列出本次发送了参考图的角色，格式为「角色名：备注」。每个角色只列一次，跳过空备注 |
 | `{{style_refs}}` | 实际发送的画风图片编号和名称 |
 
 模板只展开一次。程序原样保留模板中的 XML 标签和换行。两个图片清单共用实际上传顺序，附件选择独立于变量在模板中的位置。「预览」展示最终文本和对应的附件。额外请求体中的 `prompt` 和 `messages` 字段会与模板冲突，保存或请求时会提示删除。

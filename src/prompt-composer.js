@@ -111,9 +111,13 @@ export function imagePromptComposition(prompt, settings, references, template = 
     prompt: prompt ?? '',
     style: references?.styleDescription ?? '',
     character_refs: characterLines.join('\n'),
+    character_notes: (references?.characters ?? [])
+      .filter(character => character.notes?.trim())
+      .map(character => `${character.name}：${character.notes.trim()}`)
+      .join('\n'),
     style_refs: styleLines.join('\n'),
   };
-  const text = template.template.replace(/\{\{(prompt|style|character_refs|style_refs)\}\}/g, (_, key) => values[key]);
+  const text = template.template.replace(/\{\{(prompt|style|character_refs|character_notes|style_refs)\}\}/g, (_, key) => values[key]);
   return { text, profile: { ...template } };
 }
 

@@ -40,7 +40,7 @@ test('内置模板不存入可编辑列表，也不能被同 ID 的用户模板�
   assert.notEqual(DEFAULT_IMAGE_PROMPT_TEMPLATE.template, result.profile.template);
 });
 
-test('模板只展开四个变量一次，保留未识别变量、空格、换行和美元符号', () => {
+test('模板变量只展开一次，保留未识别变量、空格、换行和美元符号', () => {
   const template = { id: 'custom', name: '测试', template: ' {{prompt}}\r\n{{style}}\n{{draft}} {{ prompt }} {{prompt}}  ' };
   const settings = { imagePromptTemplates: [template], activeImagePromptTemplateId: template.id };
   const value = '$& {{style}}';

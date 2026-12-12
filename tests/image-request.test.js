@@ -96,6 +96,26 @@ test('手动与预览发送相同文本，保留原始换行和字面量，图�
   assert.deepEqual({ ...record.references[1] }, { id: 'sample', kind: 'style', fileName: 'sample.png', styleName: '水彩' });
 });
 
+test('角色备注按实际发送的角色展开，多图只列一次，跳过空备注', () => {
+  const app = fixture({ referenceImagesPerCharacter: 2, referenceMaxCharacters: 2 });
+  const settings = app.state.settings;
+  settings.referenceCharacters[0].notes = ' 紫瞳 {{style}} ';
+  settings.referenceCharacters[1].notes = '  ';
+  app.state.referenceImages.set('second', { ...app.state.referenceImages.get('alice'), id: 'second' });
+  const prompt = 'Alice 和 Bob';
+  const preview = () => app.submittedImageRequestText(app.buildImageRequest(prompt, app.resolveReferenceContext(prompt), { preview: true }));
+  assert.ok(!preview().includes('紫瞳'));
+  settings.imagePromptTemplates[0].template = '{{prompt}}\n{{character_notes}}';
+  assert.equal(app.resolveReferenceContext(prompt).images.length, 3);
+  assert.equal(preview(), 'Alice 和 Bob\nAlice：紫瞳 {{style}}');
+  settings.referenceCharacters[1].notes = '银发';
+  assert.equal(preview(), 'Alice 和 Bob\nAlice：紫瞳 {{style}}\nBob：银发');
+  settings.referenceJsonField = 'image';
+  assert.equal(preview(), 'Alice 和 Bob\nAlice：紫瞳 {{style}}');
+  settings.referenceEnabled = false;
+  assert.equal(preview(), 'Alice 和 Bob\n');
+});
+
 test('模板省略图片变量仍发送附件，省略画面描述就只发送模板文本', async () => {
   const app = fixture({ imagePromptTemplates: [{ id: 'studio', name: '固定', template: '  只参考笔触。\n' }] });
   addStyle(app);
